@@ -122,7 +122,7 @@ export function createLevelLighting(gameplay, dividers, foreground, sprites) {
   }
 
   function collect(frame) {
-    const { width, height, cameraX, cameraY, groundTop, time, reduceMotion } = frame;
+    const { width, height, cameraX, cameraY, nearPanel, time, reduceMotion } = frame;
     const lights = [];
     function add(x, y, radius, kind, layer, index) {
       if (x < -radius || x > width + radius || y < -radius || y > height + radius) return;
@@ -141,14 +141,11 @@ export function createLevelLighting(gameplay, dividers, foreground, sprites) {
       add(screenX, screenY, 248 * scale, "lantern", "foreground", 80 + index);
     });
 
-    const villageHeight = height * .89;
-    const scale = villageHeight / 724;
-    const villageWidth = 2172 * scale;
-    const offset = Math.max(0, villageWidth * .61 - width * .68) + cameraX * .5;
+    const { y: villageY, width: villageWidth, offset, scale } = nearPanel;
     for (let tile = Math.floor(offset / villageWidth); tile * villageWidth < offset + width; tile++) {
       distantWindows.forEach(([x, y], index) => {
         const screenX = tile * villageWidth - offset + (tile % 2 ? 2172 - x : x) * scale;
-        add(screenX, groundTop - villageHeight + y * scale, 70 * scale, "window", "near", 100 + index);
+        add(screenX, villageY + y * scale, 70 * scale, "window", "near", 100 + index);
       });
     }
     return lights;

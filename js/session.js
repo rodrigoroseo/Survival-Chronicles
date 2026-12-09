@@ -23,7 +23,7 @@ import "./rooms.js";
   let fullscreenNative = false;
   let autoFullscreen = true;
   let pendingFullscreen = false;
-  let escapeLockRequested = false;
+  let keyboardLockMode = "";
   let leaving = false;
   let notice;
   let noticeTimer;
@@ -57,10 +57,16 @@ import "./rooms.js";
     if (state.active) autoFullscreen = false;
     const keyboard = navigator.keyboard;
     const appFullscreen = state.active && !state.native;
-    if (keyboard?.lock && escapeLockRequested !== appFullscreen) {
-      escapeLockRequested = appFullscreen;
-      if (appFullscreen) keyboard.lock(["Escape"]).catch(() => {});
-      else keyboard.unlock();
+    const inLevel = document.getElementById("level-scene") || (levelOneView && !levelOneView.hidden);
+    const lockMode = appFullscreen ? (inLevel ? "level" : "escape") : "";
+    if (keyboard?.lock && keyboardLockMode !== lockMode) {
+      keyboardLockMode = lockMode;
+      if (lockMode) {
+        const keys = lockMode === "level"
+          ? ["Escape", "ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "KeyA", "KeyD"]
+          : ["Escape"];
+        keyboard.lock(keys).catch(() => {});
+      } else keyboard.unlock();
     }
     setFullscreenState(state);
     const view = activeView();
@@ -207,7 +213,10 @@ import "./rooms.js";
     if (inLevel) {
       campView = clearFrame(campView);
       cutsceneView = clearFrame(cutsceneView);
-      if (!levelOneView.hasAttribute("src")) levelOneView.src = "level-1.html?embedded=1";
+      if (!levelOneView.hasAttribute("src")) {
+        const character = history.state?.levelCharacter;
+        levelOneView.src = "level-1.html?embedded=1" + (cutscenePath(character) ? `&character=${encodeURIComponent(character)}` : "");
+      }
       syncFullscreen();
       levelOneView.focus();
       return;
@@ -316,7 +325,8 @@ import "./rooms.js";
         break;
       case "level-1":
         if (view === cutsceneView && levelOneView && rooms.hasSession) {
-          history.replaceState(history.state, "", "#level-1");
+          const levelCharacter = location.hash.slice("#cutscene/".length);
+          history.replaceState({ ...history.state, levelCharacter }, "", "#level-1");
           showCurrentScreen();
         }
         break;
@@ -343,11 +353,11 @@ import "./rooms.js";
   }
 
   window.SCSession = {
-    enterLevelOne() {
+    enterLevelOne(character) {
       if (embedded) send(window.parent, "level-1");
       else {
         leaving = true;
-        location.href = "level-1.html";
+        location.href = "level-1.html" + (cutscenePath(character) ? `?character=${encodeURIComponent(character)}` : "");
       }
     },
     enterLobby() {

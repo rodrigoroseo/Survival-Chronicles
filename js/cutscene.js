@@ -193,7 +193,7 @@ import "./audio-settings.js";
     pauseScene("Cutscene pausada", "Continuar cutscene");
     playButton.focus({ preventScroll: true });
   });
-  continueButton.addEventListener("click", () => window.SCSession.enterLevelOne());
+  continueButton.addEventListener("click", () => window.SCSession.enterLevelOne(character));
 
   loadStage(0, 0);
   playScene();

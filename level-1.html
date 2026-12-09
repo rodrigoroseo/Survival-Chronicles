@@ -13,14 +13,28 @@
   </script>
 </head>
 <body>
-  <main class="level" aria-labelledby="level-title">
-    <canvas id="level-scene" aria-label="Cenário de teste da primeira fase" aria-describedby="level-controls"></canvas>
+  <main id="level" class="level" aria-labelledby="level-title">
+    <canvas id="level-scene" tabindex="-1" aria-label="Cenário de teste da primeira fase" aria-describedby="level-controls"></canvas>
+    <div id="level-reticle" class="level-reticle" aria-hidden="true" hidden></div>
+    <audio id="level-rain" preload="auto" loop></audio>
+    <audio id="level-music" preload="auto" loop></audio>
     <header class="level-toolbar">
       <div>
         <h1 id="level-title">Village Survivors</h1>
-        <p id="level-controls"><kbd>A</kbd> <kbd>D</kbd> Mover&nbsp; <kbd>W</kbd> Saltar</p>
+        <p id="level-controls">
+          <span><kbd>A</kbd> <kbd>D</kbd> Mover</span>
+          <span><kbd>Shift</kbd> Correr</span> <span><kbd>Ctrl</kbd> Agachar</span>
+          <span><kbd title="Botão direito do mouse">BD</kbd> Mirar</span>
+          <span><kbd title="Botão esquerdo do mouse">BE</kbd> Atirar / Faca</span>
+        </p>
       </div>
       <div class="level-actions">
+        <button type="button" id="level-character" disabled>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M3 10a9 9 0 0 1 15-4l2 2m0-5v5h-5M21 14a9 9 0 0 1-15 4l-2-2m0 5v-5h5"/>
+          </svg>
+          <span>Armeiro</span>
+        </button>
         <a id="back-to-title" href="index.html">Voltar</a>
         <button class="ui-fullscreen" type="button" data-fullscreen aria-pressed="false" aria-label="Entrar em tela cheia" title="Entrar em tela cheia"><span class="ui-fullscreen-icon" aria-hidden="true"></span></button>
       </div>

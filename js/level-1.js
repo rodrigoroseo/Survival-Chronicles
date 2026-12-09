@@ -10,15 +10,26 @@ import { createLevelLighting } from "./level-lighting.js";
 import { createLevelSky } from "./level-sky.js";
 import { createLevelWeather } from "./level-weather.js";
 import { createLevelWind } from "./level-wind.js";
+import { characters, createLevelPlayer } from "./level-player-art.js";
+import { createLevelCombatFX } from "./level-combat-fx.js";
+import { playLevelAttack } from "./level-sound.js";
 
 const canvas = document.getElementById("level-scene");
 const status = document.getElementById("level-status");
+const characterButton = document.getElementById("level-character");
+const reticle = document.getElementById("level-reticle");
 const context = canvas.getContext("2d", { alpha: false });
 const world = { width: 0, groundY: 912 };
-const playerSize = 36;
-const player = { x: 0, y: world.groundY - playerSize / 2, size: playerSize, speed: 465, velocityY: 0, grounded: true };
-const gravity = 1850;
-const jumpSpeed = 740;
+const characterParam = new URLSearchParams(location.search).get("character");
+let characterIndex = Math.max(0, characters.findIndex(character => character.id === characterParam));
+const player = {
+  character: characters[characterIndex].id, x: 0, y: world.groundY, facing: 1, direction: 0,
+  grounded: true, running: false, crouched: false, aiming: false,
+  aimAngle: 0, gait: 0, runBlend: 0, speed: 0, attack: null,
+};
+const playerRadius = 21;
+const pointer = { x: 0, y: 0, known: false };
+const combat = createLevelCombatFX();
 const groundScreenY = .88;
 const depth = { far: .125, near: .5, gameplay: 1, foreground: 1.2 };
 const groundColor = "#17171d";
@@ -48,7 +59,7 @@ const dividerPlacements = [
   { crop: [1893, 0, 279, 714], centerX: 219, seamX: thirdPartX + (1904 - thirdPartSourceX) * thirdPartScale,
     scale: .91, mirrored: true },
 ];
-const movementKeys = new Set(["w", "a", "d"]);
+const movementKeys = new Set(["KeyA", "KeyD", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight"]);
 const held = new Set();
 
 // Rectangles in the supplied atlas. The outlines separate assets whose rectangles overlap.
@@ -171,12 +182,23 @@ function cutVillageSky(image) {
   }
   paint.globalCompositeOperation = "source-in";
   paint.drawImage(image, 0, 0);
+  paint.globalCompositeOperation = "destination-out";
+  const edge = paint.createLinearGradient(0, image.height * .76, 0, image.height);
+  edge.addColorStop(0, "transparent");
+  edge.addColorStop(1, "black");
+  paint.fillStyle = edge;
+  paint.fillRect(0, image.height * .76, image.width, image.height * .24);
   return village;
 }
 
-function drawBackground(image, frame, { factor, focus, anchor, y, height, alternate, animation }) {
-  const width = height * image.width / image.height;
-  const offset = Math.max(0, width * focus - frame.width * anchor) + frame.cameraX * factor;
+function backgroundPanel(image, viewWidth, cameraX, { factor, focus, anchor, y, height }) {
+  const scale = height / image.height;
+  const width = image.width * scale;
+  const offset = Math.max(0, width * focus - viewWidth * anchor) + cameraX * factor;
+  return { y, width, height, offset, scale };
+}
+
+function drawBackground(image, frame, { y, width, height, offset }, { alternate, animation } = {}) {
   // Alternate the reflected panels so their edges meet as the camera travels.
   for (let panel = Math.floor(offset / width); panel * width < offset + frame.width; panel++) {
     const x = panel * width - offset;
@@ -213,62 +235,49 @@ function drawTransitionTrees(frame, maxCameraX, bleed) {
   }
 }
 
-function drawPlayer(frame, lights) {
-  const x = player.x - frame.cameraX;
-  const y = player.y - frame.cameraY;
-  const radius = player.size / 2;
-  const altitude = Math.max(0, frame.groundTop - y - radius);
-  let glow = 0;
-  let away = 0;
-  for (const light of lights) {
-    if (light.layer !== "gameplay" && light.layer !== "divider") continue;
-    const distance = Math.hypot(light.x - x, light.y - y);
-    const strength = Math.max(0, 1 - distance / light.radius) * light.intensity;
-    if (strength > glow) {
-      glow = strength;
-      away = Math.sign(x - light.x) * 9 * strength;
-    }
-  }
+function followCamera() {
+  const maxX = Math.max(0, world.width - sceneWidth);
+  const groundTop = sceneHeight * groundScreenY;
+  return {
+    x: clamp(player.x - sceneWidth * .46, 0, maxX),
+    y: world.groundY - groundTop,
+    maxX,
+    groundTop,
+  };
+}
 
-  context.save();
-  context.translate(x + away, frame.groundTop + 1);
-  context.scale(1, .22);
-  const spread = 30 + altitude * .075;
-  const shadow = context.createRadialGradient(0, 0, 3, 0, 0, spread);
-  shadow.addColorStop(0, `rgba(5,5,9,${.61 / (1 + altitude * .035)})`);
-  shadow.addColorStop(1, "transparent");
-  context.fillStyle = shadow;
-  context.fillRect(-spread, -spread, spread * 2, spread * 2);
-  context.restore();
+function pointerFromPlayer() {
+  const camera = followCamera();
+  const bounds = canvas.getBoundingClientRect();
+  const x = (pointer.x - bounds.left) * sceneWidth / bounds.width + camera.x - player.x;
+  const y = (pointer.y - bounds.top) * sceneHeight / bounds.height + camera.y - player.y;
+  return { x, y };
+}
 
-  const marker = context.createLinearGradient(x, y - radius, x, y + radius);
-  marker.addColorStop(0, glow > .17 ? "#f2d0a2" : "#d2c4b2");
-  marker.addColorStop(1, glow > .17 ? "#ad7854" : "#8d827c");
-  context.fillStyle = marker;
-  context.fillRect(x - radius, y - radius, player.size, player.size);
-  context.strokeStyle = "#19141a";
-  context.lineWidth = 1;
-  context.strokeRect(x - radius, y - radius, player.size, player.size);
+function updateAim() {
+  if (!pointer.known) return;
+  const { x, y } = pointerFromPlayer();
+  if (Math.abs(x) > 16 && player.attack?.kind !== "fire") player.facing = Math.sign(x);
+  const height = player.crouched ? 60 : 96;
+  player.aimAngle = clamp(Math.atan2(y + height, Math.max(31, Math.abs(x))), -.84, .70);
 }
 
 function draw(time, delta) {
   if (!artwork || !pixelScale) return;
-  const { far, near, nearAnimation, sky, weather, lighting } = artwork;
-  const maxCameraX = world.width - sceneWidth;
-  const cameraX = clamp(player.x - sceneWidth * .46, 0, maxCameraX);
-  const groundTop = sceneHeight * groundScreenY;
-  const cameraY = world.groundY - groundTop;
+  const { far, near, nearAnimation, sky, weather, lighting, playerArt } = artwork;
+  const { x: cameraX, y: cameraY, maxX: maxCameraX, groundTop } = followCamera();
   const distantTop = -cameraY * depth.far;
-  const villageHeight = sceneHeight * .89;
+  const nearPanel = backgroundPanel(near, sceneWidth, cameraX, { factor: depth.near, focus: .61, anchor: .68,
+    y: groundTop - sceneHeight * .935, height: sceneHeight * .76 });
   const frame = { width: sceneWidth, height: sceneHeight, cameraX, cameraY, groundTop,
-    time, delta, pixelScale, worldWidth: world.width, reduceMotion: motionPreference.matches };
+    time, delta, pixelScale, nearPanel, worldWidth: world.width, reduceMotion: motionPreference.matches };
   const lights = lighting.collect(frame);
   context.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
-  drawBackground(far, frame, { factor: depth.far, focus: .83, anchor: .74,
-    y: distantTop, height: sceneHeight - distantTop, alternate: sky.reflection });
+  const farPanel = backgroundPanel(far, sceneWidth, cameraX, { factor: depth.far, focus: .83, anchor: .74,
+    y: distantTop, height: sceneHeight - distantTop });
+  drawBackground(far, frame, farPanel, { alternate: sky.reflection });
   sky.clouds(context, frame);
-  drawBackground(near, frame, { factor: depth.near, focus: .61, anchor: .68,
-    y: groundTop - villageHeight, height: villageHeight, animation: nearAnimation });
+  drawBackground(near, frame, nearPanel, { animation: nearAnimation });
   lighting.glow(context, frame, lights, "near");
   weather.behind(context, frame);
 
@@ -285,7 +294,8 @@ function draw(time, delta) {
   lighting.shade(context, frame, lights);
   lighting.glow(context, frame, lights, "gameplay");
   weather.ground(context, frame, lights);
-  drawPlayer(frame, lights);
+  playerArt.draw(context, player, frame, lights);
+  combat.draw(context, frame);
 
   context.save();
   context.translate(-cameraX, -cameraY);
@@ -330,23 +340,44 @@ function resize() {
 }
 
 function movePlayer(elapsed) {
-  const radius = player.size / 2;
-  const direction = Number(held.has("d")) - Number(held.has("a"));
-  player.x = clamp(player.x + direction * player.speed * elapsed, radius, world.width - radius);
+  const action = player.attack;
+  const planted = action?.kind === "knife";
+  const direction = planted ? 0 : Number(held.has("KeyD")) - Number(held.has("KeyA"));
+  player.crouched = !planted && (held.has("ControlLeft") || held.has("ControlRight"));
+  player.running = Boolean(direction && !player.crouched && !player.aiming && !action
+    && (held.has("ShiftLeft") || held.has("ShiftRight")));
+  const pace = player.crouched ? 128 : player.aiming ? 192 : player.running ? 440 : 231;
+  const soften = (current, target, factor) => current + (target - current) * (1 - Math.exp(-elapsed * factor));
+  player.speed = planted ? 0 : soften(player.speed, direction * pace, direction ? 14 : 24);
+  if (Math.abs(player.speed) < .5) player.speed = 0;
+  const x = clamp(player.x + player.speed * elapsed, playerRadius, world.width - playerRadius);
+  const distance = Math.abs(x - player.x);
+  player.x = x;
+  player.direction = distance > .001 ? Math.sign(player.speed) : direction;
+  if (player.direction && !player.aiming && !action) player.facing = player.direction;
+  if (player.aiming) updateAim();
+  player.runBlend = soften(player.runBlend, Number(player.running), 12);
+  const stepLength = player.crouched ? 88 : player.aiming ? 115 : 127 + player.runBlend * 48;
+  player.gait = (player.gait + distance / stepLength) % 1;
 
-  const floor = world.groundY - radius;
-  const targetY = player.y + player.velocityY * elapsed + gravity * elapsed ** 2 / 2;
-  player.y = Math.min(targetY, floor);
-  player.grounded = targetY >= floor;
-  player.velocityY = player.grounded ? 0 : player.velocityY + gravity * elapsed;
+  if (action) {
+    const previous = action.age;
+    action.age += elapsed;
+    if (planted && previous < action.cue && action.age >= action.cue) playLevelAttack("knife");
+    if (action.age >= action.duration) {
+      player.attack = null;
+      characterButton.disabled = false;
+    }
+  }
+  combat.step(elapsed);
 }
 
 function animate(now) {
   frameId = null;
   const elapsed = previousFrame === undefined ? 0 : Math.min((now - previousFrame) / 1000, .05);
-  if (elapsed > 0 && (held.size || !player.grounded)) movePlayer(elapsed);
+  movePlayer(elapsed);
   draw(now / 1000, elapsed);
-  if (!motionPreference.matches || held.size || !player.grounded) {
+  if (!motionPreference.matches || held.size || player.speed || player.attack || combat.active) {
     previousFrame = now;
     requestFrame();
   } else {
@@ -358,10 +389,134 @@ function requestFrame() {
   if (frameId === null && pixelScale && !document.hidden) frameId = requestAnimationFrame(animate);
 }
 
+function setAiming(active) {
+  player.aiming = active;
+  reticle.hidden = !active;
+  canvas.classList.toggle("is-aiming", active);
+  requestFrame();
+}
+
+function trackPointer(event) {
+  pointer.x = event.clientX;
+  pointer.y = event.clientY;
+  pointer.known = true;
+  reticle.style.transform = `translate(${pointer.x}px, ${pointer.y}px)`;
+}
+
+function facePointer() {
+  if (!pointer.known) return;
+  const { x } = pointerFromPlayer();
+  if (Math.abs(x) > 16) player.facing = Math.sign(x);
+}
+
+function attack() {
+  if (player.attack) return;
+  if (!player.aiming) {
+    facePointer();
+    player.attack = { kind: "knife", age: 0, duration: .43, cue: .07 };
+    player.speed = 0;
+    characterButton.disabled = true;
+    requestFrame();
+    return;
+  }
+  updateAim();
+  player.attack = { kind: "fire", age: 0, duration: .27, angle: player.aimAngle };
+  const muzzle = artwork.playerArt.muzzle(player, performance.now() / 1000, motionPreference.matches);
+  combat.fire(muzzle, player.facing, player.aimAngle, world.groundY);
+  playLevelAttack("fire");
+  requestFrame();
+}
+
+function resetInput() {
+  held.clear();
+  player.direction = 0;
+  player.running = false;
+  player.crouched = false;
+  player.speed = 0;
+  setAiming(false);
+}
+
+function setCharacter() {
+  const { id, name, role } = characters[characterIndex];
+  player.character = id;
+  player.gait = 0;
+  player.attack = null;
+  combat.clear();
+  characterButton.querySelector("span").textContent = role;
+  characterButton.title = `${name} · Trocar personagem de teste`;
+  characterButton.setAttribute("aria-label", `Trocar personagem de teste. Atual: ${name}, ${role}`);
+  requestFrame();
+}
+
+function bindControls() {
+  characterButton.addEventListener("click", () => {
+    if (player.attack && player.attack.kind !== "fire") return;
+    characterIndex = (characterIndex + 1) % characters.length;
+    setCharacter();
+    canvas.focus({ preventScroll: true });
+  });
+  characterButton.disabled = false;
+  setCharacter();
+
+  window.addEventListener("keydown", (event) => {
+    const { code } = event;
+    if (event.target.closest?.("button, a, input, select, textarea") && !event.ctrlKey && !event.shiftKey) return;
+    if (event.metaKey || event.altKey) return;
+    if (event.ctrlKey || (event.shiftKey && code !== "Tab")) event.preventDefault();
+    if (!movementKeys.has(code)) return;
+    event.preventDefault();
+    held.add(code);
+    requestFrame();
+  });
+  window.addEventListener("keyup", (event) => {
+    if (held.delete(event.code)) requestFrame();
+  });
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse" && event.button === 2) canvas.setPointerCapture(event.pointerId);
+  });
+  // Mouse events report each individual press even when both buttons are held at once.
+  canvas.addEventListener("mousedown", (event) => {
+    if (event.button !== 0 && event.button !== 2) return;
+    canvas.focus({ preventScroll: true });
+    trackPointer(event);
+    if (event.button === 2) {
+      if (!player.attack || player.attack.kind === "fire") setAiming(true);
+    }
+    else attack();
+    event.preventDefault();
+  });
+  window.addEventListener("pointermove", (event) => {
+    trackPointer(event);
+    if (!(event.buttons & 2) && player.aiming) setAiming(false);
+    if (player.aiming) requestFrame();
+  });
+  function releaseAim(event) {
+    if (player.aiming && (event.button === 2 || !(event.buttons & 2))) setAiming(false);
+  }
+  window.addEventListener("mouseup", releaseAim, true);
+  window.addEventListener("pointerup", releaseAim, true);
+  canvas.addEventListener("lostpointercapture", releaseAim);
+  window.addEventListener("pointercancel", resetInput);
+  document.getElementById("level").addEventListener("contextmenu", event => event.preventDefault());
+  window.addEventListener("blur", resetInput);
+  motionPreference.addEventListener("change", requestFrame);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      resetInput();
+      if (frameId !== null) cancelAnimationFrame(frameId);
+      frameId = null;
+      previousFrame = undefined;
+    } else {
+      requestFrame();
+    }
+  });
+}
+
 async function start() {
-  const [far, near, atlas, dividerAtlas, ...images] = await Promise.all([
-    farArt, nearArt, foregroundArt, dividerArt, ...gameplayParts.map(({ src }) => src),
-  ].map(loadImage));
+  const [playerArt, far, near, atlas, dividerAtlas, ...images] = await Promise.all([
+    createLevelPlayer(loadImage),
+    ...[farArt, nearArt, foregroundArt, dividerArt, ...gameplayParts.map(({ src }) => src)].map(loadImage),
+  ]);
   const sprites = Object.fromEntries(Object.entries(frames).map(([name, bounds]) => [name, cutSprite(atlas, bounds)]));
   const gameplay = gameplayParts.map(({ scale, sourceX = 0, x, y }, index) => {
     const image = images[index];
@@ -391,38 +546,12 @@ async function start() {
     piece.animation = wind.create(lighting.grade(piece.image, "divider"), "divider", i);
   });
   artwork = { far: farNight, near: nearNight, nearAnimation: wind.create(nearNight, "near"), sprites,
-    gameplay: gameplay.toReversed(), dividers, lighting, weather: createLevelWeather(), sky: createLevelSky(farNight) };
+    gameplay: gameplay.toReversed(), dividers, lighting, weather: createLevelWeather(), sky: createLevelSky(farNight), playerArt };
   new ResizeObserver(resize).observe(canvas);
   resize();
   status.hidden = true;
   canvas.classList.add("level-scene-ready");
-
-  window.addEventListener("keydown", (event) => {
-    const key = event.key.toLowerCase();
-    if (!movementKeys.has(key) || event.ctrlKey || event.metaKey || event.altKey) return;
-    event.preventDefault();
-    if (key === "w") {
-      if (event.repeat || !player.grounded) return;
-      player.velocityY = -jumpSpeed;
-      player.grounded = false;
-    } else {
-      held.add(key);
-    }
-    requestFrame();
-  });
-  window.addEventListener("keyup", (event) => held.delete(event.key.toLowerCase()));
-  window.addEventListener("blur", () => held.clear());
-  motionPreference.addEventListener("change", requestFrame);
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      held.clear();
-      if (frameId !== null) cancelAnimationFrame(frameId);
-      frameId = null;
-      previousFrame = undefined;
-    } else {
-      requestFrame();
-    }
-  });
+  bindControls();
 }
 
 start().catch(() => { status.textContent = "Não foi possível carregar o cenário."; });
