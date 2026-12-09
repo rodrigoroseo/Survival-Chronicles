@@ -10,26 +10,32 @@ import { createLevelLighting } from "./level-lighting.js";
 import { createLevelSky } from "./level-sky.js";
 import { createLevelWeather } from "./level-weather.js";
 import { createLevelWind } from "./level-wind.js";
-import { characters, createLevelPlayer } from "./level-player-art.js";
+import { characters, createLevelPlayer, knifeAction } from "./level-player-art.js";
 import { createLevelCombatFX } from "./level-combat-fx.js";
 import { playLevelAttack } from "./level-sound.js";
+import { aimSpread, followHeading, headingDifference, shotDirection, soften } from "./level-aim.js";
+import { movementPace, updateTravel } from "./level-motion.js";
+import { createLevelVision, sampleExposure, visionCone } from "./level-vision.js";
 
 const canvas = document.getElementById("level-scene");
 const status = document.getElementById("level-status");
 const characterButton = document.getElementById("level-character");
 const reticle = document.getElementById("level-reticle");
+const weaponMarker = document.getElementById("level-weapon-marker");
 const context = canvas.getContext("2d", { alpha: false });
-const world = { width: 0, groundY: 912 };
+const world = { width: 0, groundY: 912, ambientLight: .44, actors: [] };
 const characterParam = new URLSearchParams(location.search).get("character");
 let characterIndex = Math.max(0, characters.findIndex(character => character.id === characterParam));
 const player = {
   character: characters[characterIndex].id, x: 0, y: world.groundY, facing: 1, direction: 0,
   grounded: true, running: false, crouched: false, aiming: false,
-  aimAngle: 0, gait: 0, runBlend: 0, speed: 0, attack: null,
+  aimAngle: 0, lookHeading: .14, lookTilt: .14, headPitch: 0,
+  movePenalty: 0, gait: 0, runBlend: 0, speed: 0, turn: null, attack: null,
 };
 const playerRadius = 21;
-const pointer = { x: 0, y: 0, known: false };
+const pointer = { x: 0, y: 0, known: false, moved: false };
 const combat = createLevelCombatFX();
+const vision = createLevelVision();
 const groundScreenY = .88;
 const depth = { far: .125, near: .5, gameplay: 1, foreground: 1.2 };
 const groundColor = "#17171d";
@@ -126,6 +132,8 @@ let sceneHeight;
 let pixelScale;
 let frameId = null;
 let previousFrame;
+let cameraX = 0;
+let exposure;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
@@ -235,31 +243,85 @@ function drawTransitionTrees(frame, maxCameraX, bleed) {
   }
 }
 
+function cameraLimit() {
+  return Math.max(0, world.width - sceneWidth);
+}
+
+function cameraTarget() {
+  return clamp(player.x - sceneWidth * .46, 0, cameraLimit());
+}
+
 function followCamera() {
-  const maxX = Math.max(0, world.width - sceneWidth);
   const groundTop = sceneHeight * groundScreenY;
   return {
-    x: clamp(player.x - sceneWidth * .46, 0, maxX),
+    x: cameraX,
     y: world.groundY - groundTop,
-    maxX,
+    maxX: cameraLimit(),
     groundTop,
   };
 }
 
-function pointerFromPlayer() {
-  const camera = followCamera();
-  const bounds = canvas.getBoundingClientRect();
-  const x = (pointer.x - bounds.left) * sceneWidth / bounds.width + camera.x - player.x;
-  const y = (pointer.y - bounds.top) * sceneHeight / bounds.height + camera.y - player.y;
-  return { x, y };
+function pointerInWorld(bounds = canvas.getBoundingClientRect()) {
+  return {
+    x: (pointer.x - bounds.left) * sceneWidth / bounds.width + cameraX,
+    y: (pointer.y - bounds.top) * sceneHeight / bounds.height + world.groundY - sceneHeight * groundScreenY,
+  };
 }
 
-function updateAim() {
-  if (!pointer.known) return;
-  const { x, y } = pointerFromPlayer();
-  if (Math.abs(x) > 16 && player.attack?.kind !== "fire") player.facing = Math.sign(x);
-  const height = player.crouched ? 60 : 96;
-  player.aimAngle = clamp(Math.atan2(y + height, Math.max(31, Math.abs(x))), -.84, .70);
+function facePointer() {
+  if (!pointer.known || player.attack?.kind === "knife") return false;
+  const previous = player.facing;
+  const dx = pointerInWorld().x - player.x;
+  if (Math.abs(dx) > 1.5) player.facing = Math.sign(dx);
+  return player.facing !== previous;
+}
+
+function updateLook(time, delta) {
+  const eyes = artwork.playerArt.eyes(player, time, motionPreference.matches);
+  let target = player.facing > 0 ? .14 : Math.PI - .14;
+  let tilt = .14;
+  if (pointer.known) {
+    const mouse = pointerInWorld();
+    const dx = mouse.x - eyes.x;
+    const dy = mouse.y - eyes.y;
+    if (dx * dx + dy * dy > 49) {
+      target = Math.atan2(dy, dx);
+      tilt = Math.atan2(dy, Math.abs(dx));
+    } else {
+      target = player.lookHeading;
+      tilt = player.lookTilt;
+    }
+    if (player.aiming) updateAim(mouse, time, delta);
+  }
+  player.lookHeading = followHeading(player.lookHeading, target, delta);
+  // Changing sides mirrors the sprite. Only mouse elevation should tilt the head.
+  player.lookTilt = followHeading(player.lookTilt, tilt, delta);
+  player.headPitch = clamp(player.lookTilt, -.32, .29);
+  return Math.abs(headingDifference(player.lookHeading, target)) > .002 || Math.abs(player.lookTilt - tilt) > .002;
+}
+
+function updateAim({ x, y }, time, delta) {
+  const muzzle = artwork.playerArt.muzzle(player, time, motionPreference.matches);
+  const distance = Math.max(37, (x - muzzle.x) * player.facing);
+  const tilt = clamp(Math.atan2(y - muzzle.y, distance), -.88, .78);
+  player.aimAngle = followHeading(player.aimAngle, tilt, delta);
+}
+
+function drawReticle(time) {
+  if (!player.aiming || !pointer.known) return;
+  const spread = aimSpread(player.movePenalty);
+  reticle.style.setProperty("--gap", `${(6 + spread * 113).toFixed(2)}px`);
+  const bounds = canvas.getBoundingClientRect();
+  const target = pointerInWorld(bounds);
+  const muzzle = artwork.playerArt.muzzle(player, time, motionPreference.matches);
+  const distance = Math.max(16, Math.hypot(target.x - muzzle.x, target.y - muzzle.y));
+  const aimX = muzzle.x + Math.cos(player.aimAngle) * player.facing * distance;
+  const aimY = muzzle.y + Math.sin(player.aimAngle) * distance;
+  const px = bounds.left + (aimX - cameraX) * bounds.width / sceneWidth;
+  const py = bounds.top + (aimY - (world.groundY - sceneHeight * groundScreenY)) * bounds.height / sceneHeight;
+  const difference = Math.hypot(px - pointer.x, py - pointer.y);
+  weaponMarker.style.opacity = String(clamp((difference - 6) / 24, 0, .87));
+  weaponMarker.style.transform = `translate(${px}px, ${py}px)`;
 }
 
 function draw(time, delta) {
@@ -272,6 +334,13 @@ function draw(time, delta) {
   const frame = { width: sceneWidth, height: sceneHeight, cameraX, cameraY, groundTop,
     time, delta, pixelScale, nearPanel, worldWidth: world.width, reduceMotion: motionPreference.matches };
   const lights = lighting.collect(frame);
+  const eyes = playerArt.eyes(player, time, frame.reduceMotion);
+  const eyeX = eyes.x - cameraX;
+  const eyeY = eyes.y - cameraY;
+  const light = sampleExposure(eyeX, eyeY, lights, world.ambientLight);
+  exposure = exposure === undefined || frame.reduceMotion ? light : soften(exposure, light, 4.7, delta);
+  const cone = visionCone(eyeX, eyeY, player.lookHeading, exposure);
+  vision.prepare(frame, cone, player.x - cameraX, groundTop - 57, world.actors.length > 0);
   context.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
   const farPanel = backgroundPanel(far, sceneWidth, cameraX, { factor: depth.far, focus: .83, anchor: .74,
     y: distantTop, height: sceneHeight - distantTop });
@@ -294,6 +363,7 @@ function draw(time, delta) {
   lighting.shade(context, frame, lights);
   lighting.glow(context, frame, lights, "gameplay");
   weather.ground(context, frame, lights);
+  vision.drawActors(context, frame, world.actors);
   playerArt.draw(context, player, frame, lights);
   combat.draw(context, frame);
 
@@ -320,7 +390,9 @@ function draw(time, delta) {
   drawTransitionTrees(frame, maxCameraX, bleed);
   lighting.glow(context, frame, lights, "foreground");
   weather.foreground(context, frame);
+  vision.darken(context, frame);
   sky.vignette(context, frame);
+  drawReticle(time);
 }
 
 function resize() {
@@ -329,36 +401,52 @@ function resize() {
   if (!width || !height) return;
   const dpi = Math.min(window.devicePixelRatio || 1, 2);
   const scale = Math.max(height / 724, width / 2400);
-  if (sceneWidth === undefined) player.x = Math.min(670, width / scale * .46);
+  const firstLayout = sceneWidth === undefined;
+  if (firstLayout) player.x = Math.min(670, width / scale * .46);
   canvas.width = Math.round(width * dpi);
   canvas.height = Math.round(height * dpi);
   sceneWidth = width / scale;
   sceneHeight = height / scale;
   pixelScale = scale * dpi;
+  cameraX = firstLayout ? cameraTarget() : clamp(cameraX, 0, cameraLimit());
   draw(performance.now() / 1000, 0);
   requestFrame();
 }
 
-function movePlayer(elapsed) {
+function movePlayer(elapsed, facingChanged) {
   const action = player.attack;
   const planted = action?.kind === "knife";
   const direction = planted ? 0 : Number(held.has("KeyD")) - Number(held.has("KeyA"));
   player.crouched = !planted && (held.has("ControlLeft") || held.has("ControlRight"));
   player.running = Boolean(direction && !player.crouched && !player.aiming && !action
     && (held.has("ShiftLeft") || held.has("ShiftRight")));
-  const pace = player.crouched ? 128 : player.aiming ? 192 : player.running ? 440 : 231;
-  const soften = (current, target, factor) => current + (target - current) * (1 - Math.exp(-elapsed * factor));
-  player.speed = planted ? 0 : soften(player.speed, direction * pace, direction ? 14 : 24);
-  if (Math.abs(player.speed) < .5) player.speed = 0;
-  const x = clamp(player.x + player.speed * elapsed, playerRadius, world.width - playerRadius);
+  const pace = player.crouched ? movementPace.crouch : player.aiming ? movementPace.aim
+    : player.running ? movementPace.run : movementPace.walk;
+  if (planted) {
+    player.speed = 0;
+    player.turn = null;
+  } else {
+    updateTravel(player, direction, pace, facingChanged, elapsed);
+  }
+  const proposedX = player.x + player.speed * elapsed;
+  const x = clamp(proposedX, playerRadius, world.width - playerRadius);
   const distance = Math.abs(x - player.x);
+  const stepSide = Math.sign(player.speed);
   player.x = x;
-  player.direction = distance > .001 ? Math.sign(player.speed) : direction;
-  if (player.direction && !player.aiming && !action) player.facing = player.direction;
-  if (player.aiming) updateAim();
-  player.runBlend = soften(player.runBlend, Number(player.running), 12);
+  if (x !== proposedX) {
+    player.speed = 0;
+    player.turn = null;
+  }
+  player.direction = distance > .001 ? stepSide : x === proposedX ? direction : 0;
+  if (!pointer.known && player.direction && !action) player.facing = player.direction;
+  if (elapsed > 0) {
+    const referencePace = player.crouched ? movementPace.crouch : movementPace.aim;
+    const penalty = clamp(distance / (elapsed * referencePace), 0, 1) * (player.crouched ? .4 : 1);
+    player.movePenalty = soften(player.movePenalty, penalty, penalty > player.movePenalty ? 17 : 12, elapsed);
+  }
+  player.runBlend = soften(player.runBlend, Number(player.running), 12, elapsed);
   const stepLength = player.crouched ? 88 : player.aiming ? 115 : 127 + player.runBlend * 48;
-  player.gait = (player.gait + distance / stepLength) % 1;
+  if (!player.turn) player.gait = (player.gait + distance / stepLength) % 1;
 
   if (action) {
     const previous = action.age;
@@ -375,9 +463,16 @@ function movePlayer(elapsed) {
 function animate(now) {
   frameId = null;
   const elapsed = previousFrame === undefined ? 0 : Math.min((now - previousFrame) / 1000, .05);
-  movePlayer(elapsed);
-  draw(now / 1000, elapsed);
-  if (!motionPreference.matches || held.size || player.speed || player.attack || combat.active) {
+  const facingChanged = facePointer();
+  movePlayer(elapsed, facingChanged && pointer.moved);
+  pointer.moved = false;
+  const target = cameraTarget();
+  const movingCamera = Math.abs(target - cameraX) > .12;
+  cameraX = movingCamera && !motionPreference.matches ? soften(cameraX, target, 5.6, elapsed) : target;
+  const seconds = now / 1000;
+  const looking = updateLook(seconds, elapsed);
+  draw(seconds, elapsed);
+  if (!motionPreference.matches || held.size || player.speed || player.turn || player.attack || combat.active || player.aiming || looking) {
     previousFrame = now;
     requestFrame();
   } else {
@@ -390,39 +485,41 @@ function requestFrame() {
 }
 
 function setAiming(active) {
+  if (active && !player.aiming && !player.attack) {
+    player.aimAngle = 0;
+  }
   player.aiming = active;
   reticle.hidden = !active;
+  weaponMarker.hidden = !active;
   canvas.classList.toggle("is-aiming", active);
   requestFrame();
 }
 
 function trackPointer(event) {
+  pointer.moved ||= !pointer.known || Math.abs(event.clientX - pointer.x) > .5;
   pointer.x = event.clientX;
   pointer.y = event.clientY;
   pointer.known = true;
   reticle.style.transform = `translate(${pointer.x}px, ${pointer.y}px)`;
-}
-
-function facePointer() {
-  if (!pointer.known) return;
-  const { x } = pointerFromPlayer();
-  if (Math.abs(x) > 16) player.facing = Math.sign(x);
+  requestFrame();
 }
 
 function attack() {
   if (player.attack) return;
   if (!player.aiming) {
     facePointer();
-    player.attack = { kind: "knife", age: 0, duration: .43, cue: .07 };
+    player.attack = { kind: "knife", age: 0, ...knifeAction };
     player.speed = 0;
+    player.turn = null;
     characterButton.disabled = true;
     requestFrame();
     return;
   }
-  updateAim();
-  player.attack = { kind: "fire", age: 0, duration: .27, angle: player.aimAngle };
   const muzzle = artwork.playerArt.muzzle(player, performance.now() / 1000, motionPreference.matches);
-  combat.fire(muzzle, player.facing, player.aimAngle, world.groundY);
+  const angle = player.aimAngle;
+  player.attack = { kind: "fire", age: 0, duration: .27, angle };
+  const shot = shotDirection(angle, aimSpread(player.movePenalty));
+  combat.fire(muzzle, player.facing, shot, world.groundY, angle);
   playLevelAttack("fire");
   requestFrame();
 }
@@ -433,6 +530,7 @@ function resetInput() {
   player.running = false;
   player.crouched = false;
   player.speed = 0;
+  player.turn = null;
   setAiming(false);
 }
 
@@ -488,7 +586,6 @@ function bindControls() {
   window.addEventListener("pointermove", (event) => {
     trackPointer(event);
     if (!(event.buttons & 2) && player.aiming) setAiming(false);
-    if (player.aiming) requestFrame();
   });
   function releaseAim(event) {
     if (player.aiming && (event.button === 2 || !(event.buttons & 2))) setAiming(false);

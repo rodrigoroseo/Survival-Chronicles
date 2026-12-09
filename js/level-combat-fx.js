@@ -3,7 +3,7 @@ const tau = Math.PI * 2;
 export function createLevelCombatFX() {
   let shots = [];
 
-  function fire(origin, facing, direction, floor) {
+  function fire(origin, facing, direction, floor, weaponAngle = direction) {
     const dx = Math.cos(direction) * facing;
     const dy = Math.sin(direction);
     const travel = dy > .01 ? Math.min(750, (floor - origin.y) / dy) : 750;
@@ -11,7 +11,8 @@ export function createLevelCombatFX() {
       speed: 27 + Math.random() * 94,
       angle: -Math.random() * Math.PI,
     }));
-    shots.push({ ...origin, dx, dy, travel, sparks, age: 0 });
+    const flashAngle = Math.atan2(Math.sin(weaponAngle), Math.cos(weaponAngle) * facing);
+    shots.push({ ...origin, dx, dy, travel, flashAngle, sparks, age: 0 });
   }
 
   function step(delta) {
@@ -20,13 +21,13 @@ export function createLevelCombatFX() {
   }
 
   function draw(ctx, frame) {
-    for (const { x, y, dx, dy, travel, age, sparks } of shots) {
+    for (const { x, y, dx, dy, travel, flashAngle, age, sparks } of shots) {
       const originX = x - frame.cameraX;
       const originY = y - frame.cameraY;
       const angle = Math.atan2(dy, dx);
       ctx.save();
       ctx.translate(originX, originY);
-      ctx.rotate(angle);
+      ctx.rotate(flashAngle);
       if (age < .105) {
         const strength = 1 - age / .105;
         const radius = frame.reduceMotion ? 21 : 46;
@@ -48,6 +49,8 @@ export function createLevelCombatFX() {
         ctx.fill();
       }
       if (age < .07 && !frame.reduceMotion) {
+        ctx.save();
+        ctx.rotate(angle - flashAngle);
         const tip = Math.min(travel, 13 + age * 6700);
         const start = Math.max(0, tip - 125);
         const trail = ctx.createLinearGradient(start, 0, tip, 0);
@@ -55,6 +58,7 @@ export function createLevelCombatFX() {
         trail.addColorStop(1, `rgba(255,218,171,${.48 * (1 - age / .07)})`);
         ctx.fillStyle = trail;
         ctx.fillRect(start, -.45, tip - start, .9);
+        ctx.restore();
       }
       if (age < .45 && !frame.reduceMotion) {
         ctx.fillStyle = `rgba(161,161,171,${(1 - age / .45) * .18})`;

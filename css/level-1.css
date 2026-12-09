@@ -21,27 +21,52 @@ html, body {
 #level-scene:focus { outline: none; }
 #level-scene.is-aiming { cursor: none; }
 
-.level-reticle {
+.level-reticle, .level-weapon-marker {
   position: absolute;
   inset: 0 auto auto 0;
   width: 0;
   height: 0;
   pointer-events: none;
-  color: #e9d1b7;
-  filter: drop-shadow(0 1px 2px #050407);
+  color: #dec5a9;
+  filter: drop-shadow(0 1px 1px #0b0708) drop-shadow(0 0 2px #080407);
 }
-.level-reticle::before, .level-reticle::after {
+.level-reticle { --gap: 7px; }
+.level-reticle::before {
   content: "";
   position: absolute;
-  inset: -7px;
-  border: 1px solid currentColor;
-  opacity: .89;
+  inset: -1.15px;
+  transform: rotate(45deg);
+  background: currentColor;
+  opacity: .78;
 }
-.level-reticle::before { border-block: 0; }
-.level-reticle::after {
-  inset: -11px -1px;
-  border-inline: 0;
-  background: radial-gradient(circle, currentColor .65px, transparent 1.1px);
+.level-reticle i::before, .level-reticle i::after,
+.level-reticle b::before, .level-reticle b::after {
+  content: "";
+  position: absolute;
+  opacity: .86;
+  background: currentColor;
+}
+.level-reticle i::before, .level-reticle i::after {
+  top: -.65px;
+  width: 5px;
+  height: 1.3px;
+}
+.level-reticle i::before { right: var(--gap); clip-path: polygon(0 0, 100% 33%, 100% 67%, 0 100%); }
+.level-reticle i::after { left: var(--gap); clip-path: polygon(0 33%, 100% 0, 100% 100%, 0 67%); }
+.level-reticle b::before, .level-reticle b::after {
+  left: -.6px;
+  width: 1.2px;
+  height: 4px;
+}
+.level-reticle b::before { bottom: var(--gap); }
+.level-reticle b::after { top: var(--gap); }
+.level-weapon-marker { color: #d8a273; opacity: 0; }
+.level-weapon-marker::before {
+  content: "";
+  position: absolute;
+  inset: -2.3px;
+  border: 1px solid currentColor;
+  transform: rotate(45deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
