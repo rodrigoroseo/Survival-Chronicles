@@ -7,6 +7,8 @@ html, body {
 }
 
 .level {
+  --level-edge: clamp(.65rem, 2.1vw, 2rem);
+  --level-title-row: 2.2rem;
   position: relative;
   width: 100%;
   height: 100%;
@@ -20,6 +22,7 @@ html, body {
 #level-scene.level-scene-ready { opacity: 1; transition: opacity .65s ease-out; }
 #level-scene:focus { outline: none; }
 #level-scene.is-aiming { cursor: none; }
+#level-scene.is-preparing-grenade { cursor: crosshair; }
 
 .level-reticle, .level-weapon-marker {
   position: absolute;
@@ -60,12 +63,17 @@ html, body {
 }
 .level-reticle b::before { bottom: var(--gap); }
 .level-reticle b::after { top: var(--gap); }
-.level-weapon-marker { color: #d8a273; opacity: 0; }
+.level-weapon-marker {
+  color: #ff8a7f;
+  opacity: 0;
+  filter: drop-shadow(0 0 2px #c5212edb) drop-shadow(0 0 5px #c5212e80);
+}
 .level-weapon-marker::before {
   content: "";
   position: absolute;
-  inset: -2.3px;
+  inset: -2.6px;
   border: 1px solid currentColor;
+  background: #63192363;
   transform: rotate(45deg);
 }
 
@@ -76,31 +84,45 @@ html, body {
 .level-toolbar {
   position: absolute;
   inset: 0 0 auto;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: .75rem;
-  padding: clamp(.55rem, 2vw, 1.15rem);
-  background: linear-gradient(#100b10e6, transparent);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: start;
+  padding: var(--level-edge);
+  background: linear-gradient(#100b10b0, transparent);
   text-shadow: 0 2px 6px #060306;
   pointer-events: none;
 }
 
-.level-toolbar h1 { margin: 0 0 .5rem; font-size: clamp(1rem, 2.8vw, 1.65rem); font-weight: normal; }
-.level-toolbar p { margin: 0; color: #dac0aa; font-size: .83rem; }
-.level-toolbar p span { display: inline-block; margin: 0 .35rem .18rem 0; white-space: nowrap; }
-.level-toolbar kbd {
-  display: inline-grid;
-  min-width: 1.15em;
-  padding: .13rem .2rem;
-  place-items: center;
-  border: 1px solid #aa806a;
-  border-radius: 2px;
-  background: #201418;
-  color: #f4dbc4;
+.level-toolbar h1 {
+  grid-column: 2;
+  margin: 0;
+  font-size: clamp(1.12rem, 2.65vw, 1.75rem);
+  font-weight: 500;
+  letter-spacing: .055em;
+  text-align: center;
 }
 
-.level-actions { display: flex; align-items: center; gap: .5rem; pointer-events: auto; }
+.level-toolbar h1::after {
+  display: block;
+  width: 84%;
+  height: 1px;
+  margin: .4rem auto 0;
+  background: linear-gradient(90deg, transparent, #ba87699c 26% 74%, transparent);
+  content: "";
+}
+
+.level-controls-description {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.level-actions { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: .5rem; pointer-events: auto; }
 .level-actions a, #level-character {
   padding: .46rem .75rem;
   color: inherit;
@@ -125,7 +147,39 @@ html, body {
 .level-actions :focus-visible { outline: 2px solid #f0b48e; outline-offset: 2px; }
 .level-status { position: absolute; inset: 45% 1rem auto; margin: 0; text-align: center; }
 
+#level-inventory {
+  width: min(37rem, calc(100vw - 1rem), calc(143dvh - 9rem));
+  min-width: min(17rem, calc(100vw - 1rem));
+}
+
+#level-inventory .game-panel { padding: clamp(.82rem, 3dvh, 1.6rem); }
+#level-inventory .inventory-case {
+  box-sizing: border-box;
+  max-width: none;
+  margin: .85rem auto 1.3rem;
+}
+
+#inventory-shortcut-help, #inventory-shortcut-feedback {
+  display: block;
+  margin: .29rem 0 0;
+  color: #d6b99b;
+  font-size: .83rem;
+  text-align: center;
+}
+
+#inventory-shortcut-feedback { min-height: 1.1em; color: #f0cd96; }
+#inventory-shortcut-help kbd { color: #f5dfbf; }
+
+@media (max-width: 940px) {
+  .level-toolbar { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--level-title-row) auto; }
+  .level-toolbar h1, .level-actions { grid-column: 1; }
+}
+
 @media (max-width: 560px) {
-  .level-toolbar { flex-wrap: wrap; }
-  .level-toolbar p { font-size: .72rem; }
+  .level-actions { gap: .22rem; }
+  #level-character { min-width: 1.8rem; height: 1.83rem; padding: .22rem; }
+  #level-character span { display: none; }
+  .level-actions a { padding: .36rem .31rem; font-size: .72rem; }
+  .level-actions .ui-fullscreen[data-fullscreen] { width: 1.8rem; height: 1.83rem; }
+  .level-actions .ui-fullscreen-icon { width: .9rem; }
 }

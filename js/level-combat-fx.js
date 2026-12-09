@@ -1,18 +1,19 @@
+import { shotTravel } from "./level-aim.js";
+
 const tau = Math.PI * 2;
 
 export function createLevelCombatFX() {
   let shots = [];
 
-  function fire(origin, facing, direction, floor, weaponAngle = direction) {
-    const dx = Math.cos(direction) * facing;
+  function fire(origin, direction, floor, weaponAngle = direction) {
+    const dx = Math.cos(direction);
     const dy = Math.sin(direction);
-    const travel = dy > .01 ? Math.min(750, (floor - origin.y) / dy) : 750;
+    const travel = shotTravel(origin.y, direction, floor);
     const sparks = Array.from({ length: 7 }, () => ({
       speed: 27 + Math.random() * 94,
       angle: -Math.random() * Math.PI,
     }));
-    const flashAngle = Math.atan2(Math.sin(weaponAngle), Math.cos(weaponAngle) * facing);
-    shots.push({ ...origin, dx, dy, travel, flashAngle, sparks, age: 0 });
+    shots.push({ ...origin, dx, dy, travel, flashAngle: weaponAngle, sparks, age: 0 });
   }
 
   function step(delta) {

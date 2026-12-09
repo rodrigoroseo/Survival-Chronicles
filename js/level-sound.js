@@ -1,21 +1,64 @@
 import "./audio-settings.js";
 import rainTrack from "../assets/audio/camp/rain.m4a";
 import musicTrack from "../src/cutscene/tense-suspense-ambience.mp3";
-import shotTrack from "../assets/audio/level-1/shot.wav";
-import knifeTrack from "../assets/audio/level-1/knife.wav";
+import shotTrack from "../src/levels/pistol-shot.mp3";
+import knifeTrack from "../src/levels/knife-slash.mp3";
+import softTrack from "../src/levels/steps-soft.mp3";
+import heavyTrack from "../src/levels/steps-heavy.mp3";
+import aimTrack from "../src/levels/metal-flick.mp3";
+import maleBreath from "../src/levels/male-heavy-breathing.mp3";
+import femaleBreath from "../src/levels/female-heavy-breathing.mp3";
+import { soften } from "./level-aim.js";
 
 const settings = window.SCAudioSettings;
 const loops = [
   { audio: document.getElementById("level-rain"), track: rainTrack, channel: "effects", gain: .12 },
-  { audio: document.getElementById("level-music"), track: musicTrack, channel: "music", gain: .075 },
+  { audio: document.getElementById("level-music"), track: musicTrack, channel: "music", gain: .15 },
 ];
 for (const { audio, track } of loops) audio.src = track;
 
-const effects = {
-  fire: { audio: new Audio(shotTrack), gain: .23 },
-  knife: { audio: new Audio(knifeTrack), gain: .13 },
+const cues = {
+  fire: { track: shotTrack, start: .066, end: 1.1, gain: .41 },
+  knife: { track: knifeTrack, start: .021, end: .62, gain: .37 },
+  soft: { track: softTrack, start: 4.102, end: 4.33, gain: .27 },
+  heavy: { track: heavyTrack, start: .551, end: .785, gain: .38 },
+  aim: { track: aimTrack, start: .801, end: .985, gain: .34 },
 };
+const AudioContextType = window.AudioContext || window.webkitAudioContext;
+const OfflineContextType = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+const decoder = OfflineContextType && new OfflineContextType(1, 1, 44100);
+for (const cue of Object.values(cues)) {
+  if (!decoder) continue;
+  fetch(cue.track).then(response => response.arrayBuffer())
+    .then(bytes => decoder.decodeAudioData(bytes))
+    .then(buffer => { cue.buffer = buffer; })
+    .catch(() => {});
+}
+
+const breathing = [
+  { audio: new Audio(maleBreath), gain: .15, start: .16 },
+  { audio: new Audio(femaleBreath), gain: .46, start: 1.43 },
+];
+for (const { audio, start } of breathing) {
+  audio.loop = true;
+  audio.preload = "auto";
+  audio.addEventListener("loadedmetadata", () => { audio.currentTime = start; }, { once: true });
+}
+let breathLevel = 0;
+let breath = breathing[0];
+let context;
+let effectsBus;
 let suspended = false;
+
+function unlock() {
+  if (!context && AudioContextType) {
+    context = new AudioContextType();
+    effectsBus = context.createGain();
+    effectsBus.connect(context.destination);
+  }
+  if (context?.state === "suspended") context.resume().catch(() => {});
+  reconcile();
+}
 
 function reconcile() {
   for (const { audio, channel, gain } of loops) {
@@ -23,29 +66,58 @@ function reconcile() {
     if (suspended || document.hidden || !audio.volume) audio.pause();
     else if (audio.paused) audio.play().catch(() => {});
   }
+  if (effectsBus) effectsBus.gain.value = suspended || document.hidden ? 0 : settings.gain("effects");
+  reconcileBreathing();
 }
 
-export function playLevelAttack(kind) {
-  const { audio, gain } = effects[kind];
-  audio.volume = gain * settings.gain("effects");
-  if (suspended || document.hidden || !audio.volume) return;
-  audio.currentTime = 0;
-  audio.play().catch(() => {});
+function reconcileBreathing() {
+  breath.audio.volume = breath.gain * breathLevel * settings.gain("effects");
+  if (suspended || document.hidden || breath.audio.volume < .002) breath.audio.pause();
+  else if (breath.audio.paused) breath.audio.play().catch(() => {});
 }
 
-window.addEventListener("sc-audio-state", () => {
-  reconcile();
-  for (const { audio, gain } of Object.values(effects)) {
-    audio.volume = gain * settings.gain("effects");
+export function updateLevelBreathing(character, effort, delta) {
+  const next = breathing[character === "elisa" || character === "julia" ? 1 : 0];
+  if (breath !== next) {
+    breath.audio.pause();
+    breath = next;
+    breathLevel = 0;
   }
-});
-window.addEventListener("pointerdown", reconcile, true);
-window.addEventListener("keydown", reconcile, true);
+  breathLevel = soften(breathLevel, effort, effort > breathLevel ? 3.2 : 6, delta);
+  if (breathLevel < .005) breathLevel = 0;
+  reconcileBreathing();
+  return breathLevel > 0;
+}
+
+export function playLevelSound(kind, strength = 1, rate = 1) {
+  const { buffer, start, end, gain } = cues[kind];
+  if (!buffer || !context || suspended || document.hidden || !settings.gain("effects")) return;
+  const source = context.createBufferSource();
+  const volume = context.createGain();
+  const time = context.currentTime;
+  const duration = (Math.min(buffer.duration, end) - start) / rate;
+  source.buffer = buffer;
+  source.playbackRate.value = rate;
+  source.connect(volume).connect(effectsBus);
+  volume.gain.setValueAtTime(0, time);
+  volume.gain.linearRampToValueAtTime(gain * strength, time + .005);
+  volume.gain.setValueAtTime(gain * strength, time + duration - .025);
+  volume.gain.linearRampToValueAtTime(0, time + duration);
+  source.onended = () => {
+    source.disconnect();
+    volume.disconnect();
+  };
+  source.start(time, start);
+  source.stop(time + duration);
+}
+
+window.addEventListener("sc-audio-state", reconcile);
+window.addEventListener("pointerdown", unlock, true);
+window.addEventListener("keydown", unlock, true);
 window.addEventListener("pageshow", () => { suspended = false; reconcile(); });
 window.addEventListener("pagehide", () => {
   suspended = true;
   reconcile();
-  for (const { audio } of Object.values(effects)) audio.pause();
 });
 document.addEventListener("visibilitychange", reconcile);
 reconcile();

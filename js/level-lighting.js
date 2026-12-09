@@ -35,7 +35,7 @@ const lightTones = {
 
 const nightGrades = {
   far: { brightness: .43, saturation: .45, warmth: .035, red: .83, green: .98, blue: 1.19 },
-  near: { brightness: .47, saturation: .55, warmth: .36, red: .89, green: .97, blue: 1.1 },
+  near: { brightness: .36, saturation: .52, warmth: .26, red: .89, green: .97, blue: 1.1 },
   gameplay: { brightness: .63, saturation: .67, warmth: .72, red: .94, green: .975, blue: 1.055 },
   divider: { brightness: .57, saturation: .63, warmth: .70, red: .94, green: .975, blue: 1.055 },
   foreground: { brightness: .54, saturation: .61, warmth: .75, red: .92, green: .96, blue: 1.075 },

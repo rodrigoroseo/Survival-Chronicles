@@ -12,16 +12,25 @@ import { createLevelWeather } from "./level-weather.js";
 import { createLevelWind } from "./level-wind.js";
 import { characters, createLevelPlayer, knifeAction } from "./level-player-art.js";
 import { createLevelCombatFX } from "./level-combat-fx.js";
-import { playLevelAttack } from "./level-sound.js";
-import { aimSpread, followHeading, headingDifference, shotDirection, soften } from "./level-aim.js";
-import { movementPace, updateTravel } from "./level-motion.js";
+import { playLevelSound, updateLevelBreathing } from "./level-sound.js";
+import { aimDrawTime, aimSpread, followBody, followHeading, headingDifference, shotDirection, shotTravel, soften, worldAimHeading } from "./level-aim.js";
+import { canAct, movementPace, stancePace, updateTravel } from "./level-motion.js";
 import { createLevelVision, sampleExposure, visionCone } from "./level-vision.js";
+import { createLevelHud } from "./level-hud.js";
+import { assignWeaponShortcut, consumeItem, createSurvivalState, cycleConsumable, equipShortcut,
+  equippedConsumable, reloadWeapon, updateStamina } from "./level-survival.js";
+import { createLevelSigns, drawLevelSigns } from "./level-signs.js";
+import { createInventoryCase } from "./inventory-case.js";
+import { createLevelGrenades, drawGrenadePreview, planGrenade } from "./level-grenades.js";
 
 const canvas = document.getElementById("level-scene");
 const status = document.getElementById("level-status");
 const characterButton = document.getElementById("level-character");
 const reticle = document.getElementById("level-reticle");
 const weaponMarker = document.getElementById("level-weapon-marker");
+const hud = createLevelHud(document.getElementById("level-hud"));
+const inventoryDialog = document.getElementById("level-inventory");
+const shortcutFeedback = document.getElementById("inventory-shortcut-feedback");
 const context = canvas.getContext("2d", { alpha: false });
 const world = { width: 0, groundY: 912, ambientLight: .44, actors: [] };
 const characterParam = new URLSearchParams(location.search).get("character");
@@ -29,12 +38,22 @@ let characterIndex = Math.max(0, characters.findIndex(character => character.id 
 const player = {
   character: characters[characterIndex].id, x: 0, y: world.groundY, facing: 1, direction: 0,
   grounded: true, running: false, crouched: false, aiming: false,
-  aimAngle: 0, lookHeading: .14, lookTilt: .14, headPitch: 0,
-  movePenalty: 0, gait: 0, runBlend: 0, speed: 0, turn: null, attack: null,
+  weaponHeading: .14, aimAge: 0, lookHeading: .14, lookTilt: .14, headPitch: 0,
+  targetFacing: 1, bodyTurn: null, aimSlowdown: 0, crouchSlowdown: 0,
+  movePenalty: 0, gait: .24, runBlend: 0, speed: 0, turn: null, attack: null, actionLock: 0,
+  survival: createSurvivalState(characters[characterIndex].id),
+  preparingGrenade: null,
 };
+const inventory = createInventoryCase(inventoryDialog.querySelector(".inventory-case"), {
+  play: kind => window.SCSession.playInventory(kind),
+  hotkeyFor: item => Object.keys(player.survival.shortcuts).find(key => player.survival.shortcuts[key] === item.type) ?? null,
+  equipped: item => [player.survival.weapon, player.survival.herb, player.survival.grenade].includes(item.type),
+});
 const playerRadius = 21;
-const pointer = { x: 0, y: 0, known: false, moved: false };
+const pointer = { x: 0, y: 0, known: false };
+let aimHeld = false;
 const combat = createLevelCombatFX();
+const grenades = createLevelGrenades();
 const vision = createLevelVision();
 const groundScreenY = .88;
 const depth = { far: .125, near: .5, gameplay: 1, foreground: 1.2 };
@@ -67,6 +86,9 @@ const dividerPlacements = [
 ];
 const movementKeys = new Set(["KeyA", "KeyD", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight"]);
 const held = new Set();
+const consumableKeys = { KeyE: "herb", KeyQ: "grenade" };
+const itemHolds = new Map();
+const holdThreshold = 260;
 
 // Rectangles in the supplied atlas. The outlines separate assets whose rectangles overlap.
 const frames = {
@@ -268,17 +290,17 @@ function pointerInWorld(bounds = canvas.getBoundingClientRect()) {
   };
 }
 
-function facePointer() {
-  if (!pointer.known || player.attack?.kind === "knife") return false;
-  const previous = player.facing;
+function steerTowardPointer() {
+  if (!pointer.known || player.attack?.kind === "knife" || player.attack?.kind === "throw") return false;
+  const previous = player.targetFacing;
   const dx = pointerInWorld().x - player.x;
-  if (Math.abs(dx) > 1.5) player.facing = Math.sign(dx);
-  return player.facing !== previous;
+  if (Math.abs(dx) > 6) player.targetFacing = Math.sign(dx);
+  return player.targetFacing !== previous;
 }
 
 function updateLook(time, delta) {
   const eyes = artwork.playerArt.eyes(player, time, motionPreference.matches);
-  let target = player.facing > 0 ? .14 : Math.PI - .14;
+  let target = worldAimHeading(.14, player.targetFacing);
   let tilt = .14;
   if (pointer.known) {
     const mouse = pointerInWorld();
@@ -294,17 +316,21 @@ function updateLook(time, delta) {
     if (player.aiming) updateAim(mouse, time, delta);
   }
   player.lookHeading = followHeading(player.lookHeading, target, delta);
-  // Changing sides mirrors the sprite. Only mouse elevation should tilt the head.
   player.lookTilt = followHeading(player.lookTilt, tilt, delta);
   player.headPitch = clamp(player.lookTilt, -.32, .29);
-  return Math.abs(headingDifference(player.lookHeading, target)) > .002 || Math.abs(player.lookTilt - tilt) > .002;
+  const turning = followBody(player, delta);
+  return turning || Math.abs(headingDifference(player.lookHeading, target)) > .002 || Math.abs(player.lookTilt - tilt) > .002;
 }
 
 function updateAim({ x, y }, time, delta) {
+  const settleTime = Math.max(0, aimDrawTime - player.aimAge);
+  player.aimAge = Math.min(aimDrawTime, player.aimAge + delta);
+  if (settleTime >= delta) return;
   const muzzle = artwork.playerArt.muzzle(player, time, motionPreference.matches);
-  const distance = Math.max(37, (x - muzzle.x) * player.facing);
+  const distance = Math.max(37, (x - muzzle.x) * player.targetFacing);
   const tilt = clamp(Math.atan2(y - muzzle.y, distance), -.88, .78);
-  player.aimAngle = followHeading(player.aimAngle, tilt, delta);
+  const heading = worldAimHeading(tilt, player.targetFacing);
+  player.weaponHeading = followHeading(player.weaponHeading, heading, delta - settleTime);
 }
 
 function drawReticle(time) {
@@ -314,13 +340,14 @@ function drawReticle(time) {
   const bounds = canvas.getBoundingClientRect();
   const target = pointerInWorld(bounds);
   const muzzle = artwork.playerArt.muzzle(player, time, motionPreference.matches);
-  const distance = Math.max(16, Math.hypot(target.x - muzzle.x, target.y - muzzle.y));
-  const aimX = muzzle.x + Math.cos(player.aimAngle) * player.facing * distance;
-  const aimY = muzzle.y + Math.sin(player.aimAngle) * distance;
+  const heading = player.weaponHeading;
+  const distance = Math.min(shotTravel(muzzle.y, heading, world.groundY), Math.max(16, Math.hypot(target.x - muzzle.x, target.y - muzzle.y)));
+  const aimX = muzzle.x + Math.cos(heading) * distance;
+  const aimY = muzzle.y + Math.sin(heading) * distance;
   const px = bounds.left + (aimX - cameraX) * bounds.width / sceneWidth;
   const py = bounds.top + (aimY - (world.groundY - sceneHeight * groundScreenY)) * bounds.height / sceneHeight;
   const difference = Math.hypot(px - pointer.x, py - pointer.y);
-  weaponMarker.style.opacity = String(clamp((difference - 6) / 24, 0, .87));
+  weaponMarker.style.opacity = String(clamp(.5 + difference / 67, .5, .91));
   weaponMarker.style.transform = `translate(${px}px, ${py}px)`;
 }
 
@@ -330,7 +357,7 @@ function draw(time, delta) {
   const { x: cameraX, y: cameraY, maxX: maxCameraX, groundTop } = followCamera();
   const distantTop = -cameraY * depth.far;
   const nearPanel = backgroundPanel(near, sceneWidth, cameraX, { factor: depth.near, focus: .61, anchor: .68,
-    y: groundTop - sceneHeight * .935, height: sceneHeight * .76 });
+    y: groundTop - sceneHeight * .845, height: sceneHeight * .72 });
   const frame = { width: sceneWidth, height: sceneHeight, cameraX, cameraY, groundTop,
     time, delta, pixelScale, nearPanel, worldWidth: world.width, reduceMotion: motionPreference.matches };
   const lights = lighting.collect(frame);
@@ -350,22 +377,29 @@ function draw(time, delta) {
   lighting.glow(context, frame, lights, "near");
   weather.behind(context, frame);
 
-  context.save();
-  context.translate(-cameraX * depth.gameplay, -cameraY * depth.gameplay);
-  context.fillStyle = groundColor;
-  context.fillRect(0, world.groundY, world.width, sceneHeight);
+  const gameplayPaint = vision.beginGameplay(context, frame);
+  gameplayPaint.save();
+  gameplayPaint.translate(-cameraX * depth.gameplay, -cameraY * depth.gameplay);
+  gameplayPaint.fillStyle = groundColor;
+  gameplayPaint.fillRect(0, world.groundY, world.width, sceneHeight);
   for (const { animation, sourceX, x, y, width, height } of artwork.gameplay) {
     if (x < cameraX + sceneWidth && x + width > cameraX) {
-      wind.draw(context, animation, sourceX, x, y, width, height, time, frame.reduceMotion);
+      wind.draw(gameplayPaint, animation, sourceX, x, y, width, height, time, frame.reduceMotion);
     }
   }
-  context.restore();
-  lighting.shade(context, frame, lights);
-  lighting.glow(context, frame, lights, "gameplay");
-  weather.ground(context, frame, lights);
-  vision.drawActors(context, frame, world.actors);
-  playerArt.draw(context, player, frame, lights);
-  combat.draw(context, frame);
+  drawLevelSigns(gameplayPaint, artwork.signs, frame);
+  gameplayPaint.restore();
+  gameplayPaint.globalCompositeOperation = "source-atop";
+  lighting.shade(gameplayPaint, frame, lights);
+  gameplayPaint.globalCompositeOperation = "source-over";
+  lighting.glow(gameplayPaint, frame, lights, "gameplay");
+  weather.ground(gameplayPaint, frame, lights);
+  vision.drawActors(gameplayPaint, frame, world.actors);
+  playerArt.draw(gameplayPaint, player, frame, lights);
+  combat.draw(gameplayPaint, frame);
+  grenades.draw(gameplayPaint, frame);
+  vision.drawGameplay(context, frame);
+  if (player.preparingGrenade) drawGrenadePreview(context, frame, grenadePlan());
 
   context.save();
   context.translate(-cameraX, -cameraY);
@@ -390,7 +424,6 @@ function draw(time, delta) {
   drawTransitionTrees(frame, maxCameraX, bleed);
   lighting.glow(context, frame, lights, "foreground");
   weather.foreground(context, frame);
-  vision.darken(context, frame);
   sky.vignette(context, frame);
   drawReticle(time);
 }
@@ -413,15 +446,23 @@ function resize() {
   requestFrame();
 }
 
-function movePlayer(elapsed, facingChanged) {
+function movePlayer(elapsed, facingChanged, attackPressed = false) {
   const action = player.attack;
-  const planted = action?.kind === "knife";
+  const knife = action?.kind === "knife";
+  const throwing = action?.kind === "throw";
+  const healing = action?.kind === "heal";
+  const planted = knife || throwing;
+  const reloading = action?.kind === "reload";
   const direction = planted ? 0 : Number(held.has("KeyD")) - Number(held.has("KeyA"));
-  player.crouched = !planted && (held.has("ControlLeft") || held.has("ControlRight"));
-  player.running = Boolean(direction && !player.crouched && !player.aiming && !action
+  const handsOccupied = planted || healing || reloading || player.preparingGrenade;
+  player.crouched = !planted && !healing && !player.preparingGrenade
+    && (held.has("ControlLeft") || held.has("ControlRight"));
+  const speedLimit = stancePace(player, (aimHeld && !planted) || reloading || Boolean(player.preparingGrenade), player.crouched, elapsed);
+  player.running = Boolean(direction && speedLimit === Infinity && !attackPressed && !action && !player.survival.exhausted
     && (held.has("ShiftLeft") || held.has("ShiftRight")));
-  const pace = player.crouched ? movementPace.crouch : player.aiming ? movementPace.aim
-    : player.running ? movementPace.run : movementPace.walk;
+  if (!pointer.known && direction) player.targetFacing = direction;
+  const runPace = direction === player.targetFacing ? movementPace.run : movementPace.backpedal;
+  const pace = Math.min(speedLimit, player.running ? runPace : movementPace.walk);
   if (planted) {
     player.speed = 0;
     player.turn = null;
@@ -437,42 +478,70 @@ function movePlayer(elapsed, facingChanged) {
     player.speed = 0;
     player.turn = null;
   }
+  setAiming(aimHeld && !handsOccupied && canAct(player));
+  updateStamina(player.survival, player.running && player.grounded && distance > 0 && !player.turn, elapsed);
   player.direction = distance > .001 ? stepSide : x === proposedX ? direction : 0;
-  if (!pointer.known && player.direction && !action) player.facing = player.direction;
   if (elapsed > 0) {
     const referencePace = player.crouched ? movementPace.crouch : movementPace.aim;
     const penalty = clamp(distance / (elapsed * referencePace), 0, 1) * (player.crouched ? .4 : 1);
     player.movePenalty = soften(player.movePenalty, penalty, penalty > player.movePenalty ? 17 : 12, elapsed);
   }
   player.runBlend = soften(player.runBlend, Number(player.running), 12, elapsed);
-  const stepLength = player.crouched ? 88 : player.aiming ? 115 : 127 + player.runBlend * 48;
-  if (!player.turn) player.gait = (player.gait + distance / stepLength) % 1;
+  const stepLength = player.crouched ? 122 : player.aiming ? 142
+    : 158 + player.runBlend * (player.direction === player.facing ? 50 : 25);
+  if (!player.turn && player.grounded && distance > 0) {
+    const phase = player.gait + distance / stepLength;
+    if (Math.floor(phase * 2) > Math.floor(player.gait * 2)) {
+      const heavy = player.running && Math.abs(player.speed) > movementPace.walk * 1.15;
+      const strength = player.crouched ? .62 : .74 + .26 * Math.min(1, Math.abs(player.speed) / movementPace.walk);
+      playLevelSound(heavy ? "heavy" : "soft", strength, Math.floor(phase * 2) % 2 === 0 ? .97 : 1.035);
+    }
+    player.gait = phase % 1;
+  }
 
   if (action) {
     const previous = action.age;
     action.age += elapsed;
-    if (planted && previous < action.cue && action.age >= action.cue) playLevelAttack("knife");
+    if (previous < action.cue && action.age >= action.cue) {
+      if (knife) playLevelSound("knife");
+      if (throwing) grenades.throwGrenade(action.type, artwork.playerArt.itemImage(action.type), action.plan);
+      if (healing && consumeItem(player.survival, action.item)) {
+        player.survival.health = Math.min(100, player.survival.health + action.item.healing);
+        refreshEquipment();
+      }
+    }
     if (action.age >= action.duration) {
+      if (reloading) {
+        reloadWeapon(player.survival);
+        refreshEquipment();
+      }
       player.attack = null;
       characterButton.disabled = false;
     }
   }
   combat.step(elapsed);
+  grenades.step(elapsed);
 }
 
 function animate(now) {
   frameId = null;
+  if (inventoryDialog.open) return;
   const elapsed = previousFrame === undefined ? 0 : Math.min((now - previousFrame) / 1000, .05);
-  const facingChanged = facePointer();
-  movePlayer(elapsed, facingChanged && pointer.moved);
-  pointer.moved = false;
+  advanceItemHolds(now);
+  movePlayer(elapsed, steerTowardPointer());
   const target = cameraTarget();
   const movingCamera = Math.abs(target - cameraX) > .12;
   cameraX = movingCamera && !motionPreference.matches ? soften(cameraX, target, 5.6, elapsed) : target;
   const seconds = now / 1000;
   const looking = updateLook(seconds, elapsed);
+  const effort = player.running && player.grounded && player.turn?.kind !== "skid"
+    ? Math.abs(player.speed) / movementPace.run : 0;
+  const breathing = updateLevelBreathing(player.character, effort, elapsed);
+  hud.update(player.survival, player.attack?.kind === "reload");
   draw(seconds, elapsed);
-  if (!motionPreference.matches || held.size || player.speed || player.turn || player.attack || combat.active || player.aiming || looking) {
+  if (!motionPreference.matches || held.size || player.speed || player.turn || player.attack || !canAct(player)
+    || player.aimSlowdown || player.crouchSlowdown || player.survival.stamina < 100
+    || combat.active || grenades.active || itemHolds.size || player.aiming || looking || breathing) {
     previousFrame = now;
     requestFrame();
   } else {
@@ -481,12 +550,15 @@ function animate(now) {
 }
 
 function requestFrame() {
-  if (frameId === null && pixelScale && !document.hidden) frameId = requestAnimationFrame(animate);
+  if (frameId === null && pixelScale && !document.hidden && !inventoryDialog.open) frameId = requestAnimationFrame(animate);
 }
 
 function setAiming(active) {
-  if (active && !player.aiming && !player.attack) {
-    player.aimAngle = 0;
+  if (active === player.aiming) return;
+  if (active) {
+    player.aimAge = 0;
+    player.weaponHeading = worldAimHeading(.92, player.facing);
+    playLevelSound("aim");
   }
   player.aiming = active;
   reticle.hidden = !active;
@@ -496,7 +568,6 @@ function setAiming(active) {
 }
 
 function trackPointer(event) {
-  pointer.moved ||= !pointer.known || Math.abs(event.clientX - pointer.x) > .5;
   pointer.x = event.clientX;
   pointer.y = event.clientY;
   pointer.known = true;
@@ -505,9 +576,10 @@ function trackPointer(event) {
 }
 
 function attack() {
-  if (player.attack) return;
+  if (player.attack || player.preparingGrenade || !canAct(player)) return;
   if (!player.aiming) {
-    facePointer();
+    player.targetFacing = player.facing;
+    player.bodyTurn = null;
     player.attack = { kind: "knife", age: 0, ...knifeAction };
     player.speed = 0;
     player.turn = null;
@@ -515,40 +587,131 @@ function attack() {
     requestFrame();
     return;
   }
+  if (player.aimAge < aimDrawTime || player.survival.loaded === 0) return;
   const muzzle = artwork.playerArt.muzzle(player, performance.now() / 1000, motionPreference.matches);
-  const angle = player.aimAngle;
-  player.attack = { kind: "fire", age: 0, duration: .27, angle };
-  const shot = shotDirection(angle, aimSpread(player.movePenalty));
-  combat.fire(muzzle, player.facing, shot, world.groundY, angle);
-  playLevelAttack("fire");
+  const heading = player.weaponHeading;
+  player.survival.loaded--;
+  player.attack = { kind: "fire", age: 0, duration: .27, heading };
+  const shot = shotDirection(heading, aimSpread(player.movePenalty));
+  combat.fire(muzzle, shot, world.groundY, heading);
+  playLevelSound("fire");
   requestFrame();
 }
 
-function resetInput() {
+function startReload() {
+  const state = player.survival;
+  if (player.attack || player.preparingGrenade || state.loaded === state.capacity || state.reserve === 0) return;
+  movePlayer(0, steerTowardPointer(), true);
+  if (!canAct(player)) return;
+  player.attack = { kind: "reload", age: 0, duration: .88 };
+  setAiming(false);
+  requestFrame();
+}
+
+function refreshEquipment() {
+  inventory.refresh();
+  hud.updateEquipment(player.survival);
+}
+
+function setGrenadePreparation(type) {
+  player.preparingGrenade = type;
+  canvas.classList.toggle("is-preparing-grenade", Boolean(type));
+}
+
+function grenadePlan() {
+  const cursor = pointer.known ? pointerInWorld() : { x: player.x + player.facing * 290, y: player.y - 90 };
+  const side = Math.sign(cursor.x - player.x) || player.facing;
+  return planGrenade({ x: player.x + side * 23, y: player.y - 101 }, cursor, world.groundY, world.width);
+}
+
+function advanceItemHolds(now) {
+  for (const [slot, gesture] of itemHolds) {
+    if (gesture.used || now - gesture.started < holdThreshold || player.attack || player.preparingGrenade || !canAct(player)) continue;
+    const item = equippedConsumable(player.survival, slot);
+    gesture.used = true;
+    if (!item) continue;
+    movePlayer(0, steerTowardPointer(), true);
+    if (!canAct(player)) {
+      gesture.used = false;
+      continue;
+    }
+    if (slot === "grenade") {
+      setGrenadePreparation(item.type);
+      playLevelSound("aim");
+    } else {
+      player.attack = { kind: "heal", age: 0, duration: 1.08, cue: .66, item };
+    }
+    aimHeld = false;
+    setAiming(false);
+  }
+}
+
+function confirmGrenade() {
+  if (!player.preparingGrenade || player.attack || !itemHolds.has("grenade") || !canAct(player)) return;
+  const item = equippedConsumable(player.survival, "grenade");
+  if (!item || !consumeItem(player.survival, item)) return;
+  const plan = grenadePlan();
+  player.facing = Math.sign(plan.origin.x - player.x);
+  player.targetFacing = player.facing;
+  player.bodyTurn = null;
+  setGrenadePreparation(null);
+  player.attack = { kind: "throw", age: 0, duration: .49, cue: .18, type: item.type, plan };
+  refreshEquipment();
+  requestFrame();
+}
+
+function clearControls() {
   held.clear();
+  itemHolds.clear();
+  setGrenadePreparation(null);
+  aimHeld = false;
+  setAiming(false);
+}
+
+function resetInput() {
+  clearControls();
   player.direction = 0;
   player.running = false;
   player.crouched = false;
   player.speed = 0;
   player.turn = null;
-  setAiming(false);
+  player.bodyTurn = null;
+}
+
+function toggleInventory() {
+  if (inventoryDialog.open) {
+    inventoryDialog.close();
+    return;
+  }
+  clearControls();
+  if (frameId !== null) cancelAnimationFrame(frameId);
+  frameId = null;
+  previousFrame = undefined;
+  inventory.refresh();
+  shortcutFeedback.textContent = "";
+  inventoryDialog.showModal();
+  window.SCSession.playUI("open");
 }
 
 function setCharacter() {
   const { id, name, role } = characters[characterIndex];
   player.character = id;
-  player.gait = 0;
+  player.survival = createSurvivalState(id);
+  player.gait = .24;
   player.attack = null;
   combat.clear();
+  grenades.clear();
+  inventory.setItems(player.survival.inventory, id);
   characterButton.querySelector("span").textContent = role;
   characterButton.title = `${name} · Trocar personagem de teste`;
   characterButton.setAttribute("aria-label", `Trocar personagem de teste. Atual: ${name}, ${role}`);
+  hud.setCharacter(characters[characterIndex], player.survival);
   requestFrame();
 }
 
 function bindControls() {
   characterButton.addEventListener("click", () => {
-    if (player.attack && player.attack.kind !== "fire") return;
+    if (!canAct(player) || player.preparingGrenade || (player.attack && player.attack.kind !== "fire")) return;
     characterIndex = (characterIndex + 1) % characters.length;
     setCharacter();
     canvas.focus({ preventScroll: true });
@@ -556,17 +719,81 @@ function bindControls() {
   characterButton.disabled = false;
   setCharacter();
 
+  document.getElementById("level-inventory-close").addEventListener("click", toggleInventory);
+  inventoryDialog.addEventListener("close", () => {
+    inventory.cancelDrag();
+    previousFrame = undefined;
+    canvas.focus({ preventScroll: true });
+    requestFrame();
+  });
   window.addEventListener("keydown", (event) => {
     const { code } = event;
-    if (event.target.closest?.("button, a, input, select, textarea") && !event.ctrlKey && !event.shiftKey) return;
-    if (event.metaKey || event.altKey) return;
-    if (event.ctrlKey || (event.shiftKey && code !== "Tab")) event.preventDefault();
+    const number = /^(?:Digit|Numpad)(\d)$/.exec(code)?.[1];
+    const slot = consumableKeys[code];
+    const isControl = code === "Tab" || code === "KeyR" || slot || number !== undefined || movementKeys.has(code)
+      || (code === "Escape" && inventoryDialog.open);
+    if (!isControl) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.metaKey || event.altKey || event.isComposing) return;
+    if (code === "Tab" || (inventoryDialog.open && code === "Escape")) {
+      if (!event.repeat) toggleInventory();
+      return;
+    }
+    if (inventoryDialog.open) {
+      if (number !== undefined && !event.repeat) {
+        const hover = pointer.known ? document.elementFromPoint(pointer.x, pointer.y) : null;
+        const item = inventory.itemAt(hover) ?? inventory.itemAt(event.target);
+        if (assignWeaponShortcut(player.survival, number, item)) {
+          inventory.refresh();
+          shortcutFeedback.textContent = `${number} · ${item.name}`;
+          window.SCSession.playInventory("click");
+        }
+      }
+      return;
+    }
+    if (number !== undefined) {
+      if (!event.repeat && !player.attack && !player.preparingGrenade && canAct(player)) {
+        movePlayer(0, steerTowardPointer());
+        if (canAct(player) && equipShortcut(player.survival, number)) refreshEquipment();
+      }
+      return;
+    }
+    if (slot) {
+      if (!event.repeat && !itemHolds.has(slot)) itemHolds.set(slot, { started: performance.now(), used: false });
+      requestFrame();
+      return;
+    }
+    if (code === "KeyR") {
+      event.preventDefault();
+      if (!event.repeat) startReload();
+      return;
+    }
     if (!movementKeys.has(code)) return;
     event.preventDefault();
     held.add(code);
     requestFrame();
-  });
+  }, true);
   window.addEventListener("keyup", (event) => {
+    const slot = consumableKeys[event.code];
+    if (slot) {
+      event.preventDefault();
+      const gesture = itemHolds.get(slot);
+      const now = performance.now();
+      if (gesture && slot === "herb" && !inventoryDialog.open) advanceItemHolds(now);
+      itemHolds.delete(slot);
+      if (slot === "grenade") setGrenadePreparation(null);
+      if (gesture && !gesture.used && now - gesture.started < holdThreshold && !player.attack
+        && !player.preparingGrenade && canAct(player) && !inventoryDialog.open) {
+        movePlayer(0, steerTowardPointer());
+        if (canAct(player)) {
+          cycleConsumable(player.survival, slot);
+          refreshEquipment();
+        }
+      }
+      requestFrame();
+      return;
+    }
     if (held.delete(event.code)) requestFrame();
   });
   canvas.addEventListener("pointerdown", (event) => {
@@ -577,18 +804,30 @@ function bindControls() {
     if (event.button !== 0 && event.button !== 2) return;
     canvas.focus({ preventScroll: true });
     trackPointer(event);
-    if (event.button === 2) {
-      if (!player.attack || player.attack.kind === "fire") setAiming(true);
+    advanceItemHolds(performance.now());
+    if (player.preparingGrenade) {
+      if (event.button === 2) confirmGrenade();
+      event.preventDefault();
+      return;
     }
-    else attack();
+    if (event.button === 2) aimHeld = true;
+    // Apply pending direction changes before a click can fire on the first frame of a skid.
+    movePlayer(0, steerTowardPointer(), event.button === 0);
+    if (event.button === 0) attack();
     event.preventDefault();
   });
   window.addEventListener("pointermove", (event) => {
     trackPointer(event);
-    if (!(event.buttons & 2) && player.aiming) setAiming(false);
+    if (!(event.buttons & 2)) {
+      aimHeld = false;
+      setAiming(false);
+    }
   });
   function releaseAim(event) {
-    if (player.aiming && (event.button === 2 || !(event.buttons & 2))) setAiming(false);
+    if (event.button === 2 || !(event.buttons & 2)) {
+      aimHeld = false;
+      setAiming(false);
+    }
   }
   window.addEventListener("mouseup", releaseAim, true);
   window.addEventListener("pointerup", releaseAim, true);
@@ -643,7 +882,8 @@ async function start() {
     piece.animation = wind.create(lighting.grade(piece.image, "divider"), "divider", i);
   });
   artwork = { far: farNight, near: nearNight, nearAnimation: wind.create(nearNight, "near"), sprites,
-    gameplay: gameplay.toReversed(), dividers, lighting, weather: createLevelWeather(), sky: createLevelSky(farNight), playerArt };
+    gameplay: gameplay.toReversed(), dividers, lighting, weather: createLevelWeather(), sky: createLevelSky(farNight), playerArt,
+    signs: createLevelSigns(gameplayParts[0]) };
   new ResizeObserver(resize).observe(canvas);
   resize();
   status.hidden = true;

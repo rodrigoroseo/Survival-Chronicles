@@ -4,6 +4,11 @@ import marcos from "../assets/sprites/level-1/marcos.png";
 import julia from "../assets/sprites/level-1/julia.png";
 import poses from "../assets/sprites/level-1/poses.json";
 import knifeImage from "../src/inv/sprites/knife.png";
+import crowbarImage from "../src/inv/sprites/crowbar.png";
+import shovelImage from "../src/inv/sprites/shovel.png";
+import { localAimTilt } from "./level-aim.js";
+import { inventoryCatalog, startingKits } from "../shared/starting-kit.js";
+import { itemSprite } from "./item-sprites.js";
 
 export const knifeAction = { duration: .64, cue: .235 };
 
@@ -21,10 +26,16 @@ const bones = [
   [10, 11], [11, 12], [13, 14], [14, 15],
 ];
 const layers = [8, 9, 6, 7, 4, 5, 1, 0, 2, 3];
+const legs = [[10, 11, 12], [13, 14, 15]];
 const bodyScale = .72;
 const sole = 178;
 const tau = 2 * Math.PI;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const meleeArt = {
+  knife: { src: knifeImage, grip: [41, 150], scale: .175, angle: Math.PI / 4, reach: 34 },
+  crowbar: { src: crowbarImage, grip: [55, 155], scale: .24, angle: Math.PI / 4, reach: 43 },
+  shovel: { src: shovelImage, grip: [145, 60], scale: .26, angle: -3 * Math.PI / 4, reach: 44 },
+};
 
 function rotate([x, y], [px, py], angle) {
   const c = Math.cos(angle);
@@ -52,32 +63,36 @@ function poseLimb(joints, rest, [root, hinge, end], target, bendSide = 1) {
   joints[end] = [x + ux * reach, y + uy * reach];
 }
 
-function gait(phase, center, stride, lift, duty) {
-  const p = ((phase % 1) + 1) % 1;
-  if (p < duty) return [center + stride * (.5 - p / duty), sole];
+function gait(phase, [center, ground], stride, lift, duty) {
+  const p = phase % 1;
+  if (p < duty) return [center + stride * (.5 - p / duty), ground];
   const swing = (p - duty) / (1 - duty);
-  return [center - stride * .5 * Math.cos(Math.PI * swing), sole - lift * Math.sin(Math.PI * swing)];
+  // Match the ground stroke at takeoff and landing. The vertical speed goes to zero at contact.
+  const blend = swing * swing * (3 - 2 * swing);
+  const tangent = -((1 - duty) / duty) * swing * (1 - swing) * (1 - 2 * swing);
+  return [center + stride * (blend + tangent - .5), ground - lift * Math.sin(Math.PI * swing) ** 2];
 }
 
 function poseFor(player) {
-  if (player.attack?.kind === "knife") return "walk";
+  if (player.attack?.kind === "knife" || player.attack?.kind === "heal"
+    || player.attack?.kind === "throw" || player.preparingGrenade) return "walk";
+  if (player.turn?.kind === "skid") return player.turn.motion === player.facing ? "run" : "walk";
   if (player.crouched) return "crouch";
   if (player.attack?.kind === "fire" && player.attack.age < .11) return "fire";
   if (player.aiming) return "aim";
-  if (player.turn) return player.turn.kind === "skid" && player.turn.motion === player.facing ? "run" : "walk";
+  if (player.turn) return "walk";
   if (player.running && player.direction === player.facing) return "run";
   if (player.direction) return "walk";
   return "idle";
 }
 
-function braceTurn(joints, rest, player, center, raised, reduced) {
-  const turn = player.turn;
+function braceTurn(joints, rest, turn, facing, center, raised, reduced) {
   const t = clamp(turn.age / turn.duration, 0, 1);
   const skid = turn.kind === "skid";
   const load = Math.sin(Math.PI * t ** .62) * (reduced ? .72 : 1);
-  const travel = player.facing * turn.motion;
+  const travel = facing * turn.motion;
   const pivot = [...joints[3]];
-  const lean = raised ? 0 : -travel * load * (skid ? .32 : .15);
+  const lean = -travel * load * (skid ? .32 : raised ? .08 : .15);
   const bend = load * (skid ? 21 : 10);
   const sway = -travel * load * (skid ? 13 : 5);
   for (const index of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 16]) {
@@ -121,7 +136,7 @@ function knifePose(joints, rest, age) {
     const [x, y] = rotate(rest[i], pivot, lean);
     joints[i] = [x + shift, y + dip];
   }
-  for (const leg of [[10, 11, 12], [13, 14, 15]]) {
+  for (const leg of legs) {
     const [hip, , foot] = leg;
     joints[hip] = [rest[hip][0] + shift, rest[hip][1] + dip];
     poseLimb(joints, rest, leg, [rest[foot][0], rest[foot][1]]);
@@ -134,19 +149,48 @@ function knifePose(joints, rest, age) {
   return { grip: joints[6], angle, glint: Math.max(0, 1 - Math.abs(age - .285) / .085) };
 }
 
+function equippedItemPose(joints, rest, player) {
+  const action = player.attack;
+  const [sx, sy] = joints[4];
+  if (action?.kind === "heal") {
+    const lift = Math.min(1, action.age / .26, (action.duration - action.age) / .25);
+    const t = lift * lift * (3 - 2 * lift);
+    const [x, y] = joints[6];
+    const [nx, ny] = joints[1];
+    poseLimb(joints, rest, [4, 5, 6], [x + (nx + 13 - x) * t, y + (ny + 9 - y) * t], -1);
+    return action.age < action.cue ? action.item.type : null;
+  }
+  if (action?.kind === "throw") {
+    const swing = Math.min(1, action.age / action.cue);
+    const reach = swing * swing * (3 - 2 * swing);
+    const recover = clamp((action.age - action.cue) / (action.duration - action.cue), 0, 1);
+    const x = -17 + 61 * reach - 19 * recover;
+    const y = -17 - 9 * reach + 71 * recover;
+    poseLimb(joints, rest, [4, 5, 6], [sx + x, sy + y], x < 0 ? 1 : -1);
+    return action.age < action.cue ? action.type : null;
+  }
+  if (player.preparingGrenade) {
+    poseLimb(joints, rest, [4, 5, 6], [sx - 17, sy - 17], 1);
+    return player.preparingGrenade;
+  }
+  return null;
+}
+
 function rig(player, time, reduced) {
   const pose = poseFor(player);
-  const { joints: rest, parts, weapon } = poses[player.character][pose];
+  const { joints: rest, parts, weapon, supportArm } = poses[player.character][pose];
   const joints = rest.map(point => [...point]);
   const center = restsFootCenter(rest, pose);
-  const phase = player.direction && player.direction !== player.facing ? -player.gait : player.gait;
+  const phase = player.gait;
+  const travelSide = player.direction && player.direction !== player.facing ? -1 : 1;
   const step = phase * tau;
   const knife = player.attack?.kind === "knife" ? player.attack : null;
   const shot = player.attack?.kind === "fire" ? player.attack : null;
   const recoil = shot ? Math.max(0, 1 - shot.age / .19) ** 2 : 0;
   const sidearm = player.character !== "marcos";
   const raised = pose === "aim" || pose === "fire" || pose === "crouch";
-  const aiming = raised && !knife ? (player.aiming ? player.aimAngle : shot?.angle ?? 0) - recoil * .085 : 0;
+  const heading = player.aiming ? player.weaponHeading : shot?.heading;
+  const aiming = raised && heading !== undefined ? localAimTilt(heading, player.facing) : 0;
   const breath = reduced ? 0 : Math.sin(time * 3.1) * 1.05;
 
   let blade = null;
@@ -154,16 +198,24 @@ function rig(player, time, reduced) {
     blade = knifePose(joints, rest, knife.age);
   } else if (!reduced && player.grounded && (pose === "walk" || pose === "run")) {
     const run = pose === "run";
-    const stride = run ? 99 : player.running ? 84 : 73;
-    const lift = run ? 41 : player.running ? 30 : 24;
-    const duty = run ? .45 : .62;
-    const dip = (run ? 5 : 4) - Math.abs(Math.cos(step)) * 4;
+    const weight = clamp(Math.abs(player.speed) / (run ? 224 : 92), .16, 1);
+    const stride = (run ? 84 : player.running ? 71 : 62) * travelSide * weight;
+    const lift = (run ? 18 : player.running ? 13 : 9) * weight;
+    const duty = run ? .53 : .63;
+    const feet = [gait(phase + .5, [center + 1, sole], stride, lift, duty), gait(phase, [center - 1, sole], stride, lift, duty)];
+    const bounce = (run ? 3.8 : 2.4) - Math.cos(step * 2) * (run ? 1.6 : .9) * weight;
+    let dip = bounce;
+    for (const [i, [hip, knee, foot]] of legs.entries()) {
+      const reach = jointDistance(rest, hip, knee) + jointDistance(rest, knee, foot) - .25;
+      const [x, y] = feet[i];
+      const verticalReach = Math.sqrt(Math.max(0, reach ** 2 - (x - rest[hip][0]) ** 2));
+      dip = Math.max(dip, Math.min(y - rest[hip][1] - verticalReach, bounce + (run ? 7 : 5)));
+    }
     joints.forEach((p, i) => {
       if (![11, 12, 14, 15].includes(i)) p[1] += dip;
     });
-    poseLimb(joints, rest, [10, 11, 12], gait(phase + .45, center + 1, stride, lift, duty));
-    poseLimb(joints, rest, [13, 14, 15], gait(phase + .95, center - 1, stride, lift, duty));
-    const swing = Math.sin(step) * (run ? .42 : .29);
+    for (const [i, leg] of legs.entries()) poseLimb(joints, rest, leg, feet[i]);
+    const swing = Math.sin(step) * (run ? .37 : .24) * travelSide * weight;
     for (const [shoulder, elbow, hand, angle] of [[4, 5, 6, swing], [7, 8, 9, -swing]]) {
       joints[elbow] = rotate(joints[elbow], joints[shoulder], angle);
       joints[hand] = rotate(joints[hand], joints[shoulder], angle);
@@ -171,34 +223,40 @@ function rig(player, time, reduced) {
   } else {
     const creep = pose === "crouch" && player.direction && player.grounded && !reduced;
     const armedStep = player.direction && raised && !creep && player.grounded && !reduced;
-    for (let i = 0; i < 10; i++) joints[i][1] += breath + (creep || armedStep ? Math.cos(step * 2) * 1.6 : 0);
+    for (let i = 0; i < 10; i++) joints[i][1] += breath + (creep || armedStep ? Math.cos(step * 2) * .9 : 0);
     if (creep || armedStep) {
-      const stride = creep ? 11 : 21;
-      poseLimb(joints, rest, [10, 11, 12], [rest[12][0] + Math.cos(step) * stride, rest[12][1] - Math.max(0, Math.sin(step)) * 6]);
-      poseLimb(joints, rest, [13, 14, 15], [rest[15][0] - Math.cos(step) * stride, rest[15][1] + Math.min(0, Math.sin(step)) * 6]);
+      const stride = (creep ? 19 : 31) * travelSide;
+      const lift = creep ? 4.5 : 6;
+      for (const [i, leg] of legs.entries()) {
+        const foot = leg[2];
+        poseLimb(joints, rest, leg, gait(phase + (i === 0 ? .5 : 0), rest[foot], stride, lift, .67));
+      }
     }
   }
-  if (player.turn && !knife) braceTurn(joints, rest, player, center, raised, reduced);
+  const turn = player.turn ?? player.bodyTurn;
+  if (turn && !knife) braceTurn(joints, rest, turn, player.facing, center, raised, reduced);
+  const heldItem = equippedItemPose(joints, rest, player);
 
   let weaponPivot = null;
   if (raised) {
     // Dante keeps the jacket anchored at the hips and leads the pistol with his shoulder.
     if (player.character === "dante") {
-      const lean = aiming * .17 - recoil * .045;
+      const lean = clamp(aiming, -.9, .9) * .17 - recoil * .045;
       const pelvis = joints[3];
       for (const i of [0, 1, 2, 4]) joints[i] = rotate(joints[i], pelvis, lean);
     }
-    const pivot = [...joints[4]];
+    const [pivotX, pivotY] = joints[4];
     const kick = recoil * (sidearm ? 4 : 6);
-    weaponPivot = [pivot[0] - kick, pivot[1]];
-    const [mx, my] = rotate([pivot[0] + rest[16][0] - rest[4][0], pivot[1] + rest[16][1] - rest[4][1]], pivot, aiming);
-    joints[16] = [mx - kick, my];
+    weaponPivot = [pivotX - Math.cos(aiming) * kick, pivotY - Math.sin(aiming) * kick];
+    const [mx, my] = rotate(rest[16], rest[4], aiming);
+    joints[16] = [weaponPivot[0] + mx - rest[4][0], weaponPivot[1] + my - rest[4][1]];
   }
   const pitch = player.headPitch ?? 0;
   joints[0] = rotate(joints[0], joints[1], pitch);
 
-  const intact = reduced && !knife && !player.turn && Math.abs(pitch) < .013 && Math.abs(aiming) < .013 && recoil === 0;
-  return { rest, joints, parts, center, blade, intact, weapon, weaponPivot, aiming };
+  const intact = reduced && !knife && !turn && !heldItem && player.attack?.kind !== "throw"
+    && player.attack?.kind !== "heal" && Math.abs(pitch) < .013 && Math.abs(aiming) < .013 && recoil === 0;
+  return { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming };
 }
 
 function restsFootCenter(rest, pose) {
@@ -215,7 +273,7 @@ function boneAngle(points, from, to) {
   return Math.atan2(points[to][1] - points[from][1], points[to][0] - points[from][0]);
 }
 
-function paintBlade(ctx, blade, image, reduced) {
+function paintBlade(ctx, blade, gear, reduced) {
   ctx.save();
   ctx.translate(...blade.grip);
   ctx.rotate(blade.angle);
@@ -223,12 +281,13 @@ function paintBlade(ctx, blade, image, reduced) {
     ctx.strokeStyle = `rgba(234,218,198,${blade.glint * .43})`;
     ctx.lineWidth = 1.65;
     ctx.beginPath();
-    ctx.moveTo(36, -1);
-    ctx.quadraticCurveTo(41, 2, 38, 12 * blade.glint);
+    ctx.moveTo(gear.reach, -1);
+    ctx.quadraticCurveTo(gear.reach + 5, 2, gear.reach + 2, 12 * blade.glint);
     ctx.stroke();
   }
-  ctx.rotate(Math.PI / 4);
-  ctx.drawImage(image, -7, -25, 32, 33);
+  ctx.rotate(gear.angle);
+  ctx.scale(gear.scale, gear.scale);
+  ctx.drawImage(gear.image, -gear.grip[0], -gear.grip[1]);
   ctx.restore();
 }
 
@@ -252,16 +311,21 @@ function paintSkid(ctx, x, y, turn) {
 }
 
 export async function createLevelPlayer(loadImage) {
-  const [knife, sheets] = await Promise.all([
-    loadImage(knifeImage),
+  const [melee, wearables, sheets] = await Promise.all([
+    Promise.all(Object.entries(meleeArt).map(async ([id, gear]) => [id, { ...gear, image: await loadImage(gear.src) }])),
+    Promise.all(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot)
+      .map(async id => [id, await loadImage(itemSprite(id))])),
     Promise.all(characters.map(async ({ id, image }) => [id, await loadImage(image)])),
   ]);
   const atlases = Object.fromEntries(sheets);
+  const equippedMelee = Object.fromEntries(melee);
+  const items = Object.fromEntries(wearables);
   const buffer = document.createElement("canvas");
-  buffer.width = 284;
-  buffer.height = 278;
+  const marginX = 88;
+  const marginY = 108;
+  buffer.width = 370;
+  buffer.height = 320;
   const paint = buffer.getContext("2d");
-  const margin = 54;
 
   function muzzle(player, time, reduced) {
     const { joints, center } = rig(player, time, reduced);
@@ -312,23 +376,34 @@ export async function createLevelPlayer(loadImage) {
     ctx.fillRect(-spread, -spread, spread * 2, spread * 2);
     ctx.restore();
 
-    const { rest, joints, parts, center, blade, intact, weapon, weaponPivot, aiming } = rig(player, frame.time, frame.reduceMotion);
+    const { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming } = rig(player, frame.time, frame.reduceMotion);
     const atlas = atlases[player.character];
     paint.setTransform(1, 0, 0, 1, 0, 0);
     paint.clearRect(0, 0, buffer.width, buffer.height);
     paint.save();
-    paint.translate(margin, margin);
+    paint.translate(marginX, marginY);
     if (intact) putTile(paint, atlas, parts[0]);
     else for (const part of layers) {
-      if (weapon && part === 0) {
+      // The support hand follows the weapon, while the nearer arm can pass in front of the face.
+      const overlay = part === 0 ? supportArm : part === 2 ? weapon : null;
+      if (overlay) {
         paint.save();
         paint.translate(...weaponPivot);
         paint.rotate(aiming);
         paint.translate(-rest[4][0], -rest[4][1]);
-        putTile(paint, atlas, weapon);
+        putTile(paint, atlas, overlay);
         paint.restore();
       }
-      if (blade && part === 3) paintBlade(paint, blade, knife, frame.reduceMotion);
+      if (blade && part === 3) {
+        paintBlade(paint, blade, equippedMelee[startingKits[player.character].melee], frame.reduceMotion);
+      }
+      if (heldItem && part === 3) {
+        const image = items[heldItem];
+        const [x, y] = joints[6];
+        const size = 19 / Math.max(image.width, image.height);
+        paint.drawImage(image, x - image.width * size / 2, y - image.height * size * .81,
+          image.width * size, image.height * size);
+      }
       const tile = parts[part + 1];
       if (!tile) continue;
       const [from, to] = bones[part];
@@ -345,7 +420,8 @@ export async function createLevelPlayer(loadImage) {
     paint.fillStyle = `rgba(16,24,43,${.22 - .13 * Math.min(1, warmth)})`;
     paint.fillRect(0, 0, buffer.width, buffer.height);
     if (warmth > .02) {
-      const rim = paint.createLinearGradient(center + margin - lightSide * 65, 30, center + margin + lightSide * 68, 130);
+      const rim = paint.createLinearGradient(center + marginX - lightSide * 65, marginY - 24,
+        center + marginX + lightSide * 68, marginY + 76);
       rim.addColorStop(0, "transparent");
       rim.addColorStop(1, `rgba(255,173,105,${Math.min(.29, warmth * .34)})`);
       paint.fillStyle = rim;
@@ -356,9 +432,9 @@ export async function createLevelPlayer(loadImage) {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(player.facing * bodyScale, bodyScale);
-    ctx.drawImage(buffer, -center - margin, -sole - margin);
+    ctx.drawImage(buffer, -center - marginX, -sole - marginY);
     ctx.restore();
   }
 
-  return { draw, muzzle, eyes };
+  return { draw, muzzle, eyes, itemImage: type => items[type] };
 }

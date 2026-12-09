@@ -6,6 +6,8 @@
   <title>Fase 1 · Village Survivors | Survival Chronicles</title>
   <link rel="stylesheet" href="css/ui.css">
   <link rel="stylesheet" href="css/level-1.css">
+  <link rel="stylesheet" href="css/level-hud.css">
+  <link rel="stylesheet" href="css/inventory-case.css">
   <script type="module">
     import "./js/session.js";
     import "./js/ui.js";
@@ -19,16 +21,53 @@
     <div id="level-weapon-marker" class="level-weapon-marker" aria-hidden="true" hidden></div>
     <audio id="level-rain" preload="auto" loop></audio>
     <audio id="level-music" preload="auto" loop></audio>
-    <header class="level-toolbar">
-      <div>
-        <h1 id="level-title">Village Survivors</h1>
-        <p id="level-controls">
-          <span><kbd>A</kbd> <kbd>D</kbd> Mover</span>
-          <span><kbd>Shift</kbd> Correr</span> <span><kbd>Ctrl</kbd> Agachar</span>
-          <span><kbd title="Botão direito do mouse">BD</kbd> Mirar</span>
-          <span><kbd title="Botão esquerdo do mouse">BE</kbd> Atirar / Faca</span>
-        </p>
+    <aside id="level-hud" class="level-hud" aria-label="Estado do operador" hidden>
+      <div class="level-hud-vitals">
+        <div class="hud-portrait hud-plate">
+          <img data-hud-portrait alt="">
+          <span data-hud-role></span>
+        </div>
+        <div class="hud-vitals-plate hud-plate">
+          <h2 data-hud-name></h2>
+          <div class="hud-meter" data-vital="health" role="meter" aria-label="Vida" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+            <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 10h4l2-5 3 10 2-5h5"/></svg>
+            <span>Vida</span><i></i><b>100</b>
+          </div>
+          <div class="hud-meter" data-vital="stamina" role="meter" aria-label="Vigor" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+            <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M11 2 5 11h5l-1 7 6-9h-5z"/></svg>
+            <span>Vigor</span><i></i><b>100</b>
+          </div>
+          <div class="hud-meter" data-vital="armor" role="meter" aria-label="Durabilidade do colete" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+            <svg aria-hidden="true" viewBox="0 0 20 20"><path d="m4 4 4-2 2 4 2-4 4 2v12l-6 2-6-2zM7 10h6m-6 3h6"/></svg>
+            <span>Colete</span><i></i><b>100</b>
+          </div>
+          <div class="hud-meter" data-vital="infection" role="meter" aria-label="Infecção" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2v3m0 10v3M2 10h3m10 0h3M4.5 4.5l2 2m7 7 2 2m0-11-2 2m-7 7-2 2"/><circle cx="10" cy="10" r="4.6"/><circle cx="10" cy="10" r="1.12"/></svg>
+            <span>Infecção</span><i></i><b>0%</b>
+          </div>
+        </div>
       </div>
+      <section class="level-hud-loadout" aria-label="Equipamento">
+        <div class="hud-weapon hud-plate">
+          <div class="hud-weapon-name"><span>Arma equipada</span><strong data-hud-weapon></strong></div>
+          <img data-hud-weapon-art alt="">
+          <div class="hud-ammo" role="group" aria-label="Munição">
+            <b data-hud-rounds></b><span>/</span><strong data-hud-reserve></strong>
+          </div>
+          <div class="hud-reload">
+            <span data-hud-reload-state role="status" hidden></span>
+          </div>
+        </div>
+        <ul class="hud-slots">
+          <li class="hud-slot hud-plate" data-slot="extra" hidden><img alt=""><b></b><span>Soro</span></li>
+          <li class="hud-slot hud-plate" data-slot="melee"><img alt=""><span>Corpo a corpo</span></li>
+          <li class="hud-slot hud-plate" data-slot="herb"><img alt=""><b></b><span>Cura</span></li>
+          <li class="hud-slot hud-plate" data-slot="grenade"><img alt=""><b></b><span>Granada</span></li>
+        </ul>
+      </section>
+    </aside>
+    <header class="level-toolbar">
+      <h1 id="level-title">Village Survivors</h1>
       <div class="level-actions">
         <button type="button" id="level-character" disabled>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -40,7 +79,35 @@
         <button class="ui-fullscreen" type="button" data-fullscreen aria-pressed="false" aria-label="Entrar em tela cheia" title="Entrar em tela cheia"><span class="ui-fullscreen-icon" aria-hidden="true"></span></button>
       </div>
     </header>
+    <p id="level-controls" class="level-controls-description">
+      Use A e D para se mover, Shift para correr e Ctrl para agachar. Segure o botão direito do mouse para mirar.
+      O botão esquerdo dispara enquanto você mira ou executa um golpe corpo a corpo. Use R para recarregar.
+      Toque E para trocar a erva ou segure para usar. Toque Q para trocar a granada ou segure para preparar.
+      Com Q pressionado, o botão direito arremessa a granada. Solte Q para cancelar.
+      Tab abre a maleta. Use as teclas de 0 a 9 sobre uma arma na maleta para configurar os atalhos.
+    </p>
     <p id="level-status" class="level-status" role="status">Carregando cenário…</p>
+    <dialog id="level-inventory" class="game-dialog" aria-labelledby="level-inventory-title" aria-describedby="inventory-shortcut-help">
+      <div class="game-panel">
+        <header class="game-dialog-header">
+          <h2 id="level-inventory-title">Inventário</h2>
+          <button id="level-inventory-close" type="button" class="game-icon" aria-label="Fechar inventário" title="Fechar inventário">
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 4 12 12M16 4 4 16"/></svg>
+          </button>
+        </header>
+        <div class="inventory-case">
+          <div class="inventory-grid" role="group" aria-label="Maleta, 10 colunas e 7 linhas">
+            <span class="inventory-drop" aria-hidden="true" hidden></span>
+          </div>
+          <span class="inventory-handle" aria-hidden="true"></span>
+          <button class="inventory-sort-latch" type="button" aria-label="Arrumar itens da maleta" title="Arrumar automaticamente os itens">
+            <svg viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v10H3zM3 11h18M9 7v10m6-10v10M8 4h8m-3-2 3 2-3 2"/></svg>
+          </button>
+        </div>
+        <p id="inventory-shortcut-help">Aponte para uma arma e aperte <kbd>0</kbd>–<kbd>9</kbd> para definir o atalho.</p>
+        <output id="inventory-shortcut-feedback" aria-live="polite"></output>
+      </div>
+    </dialog>
   </main>
 </body>
 </html>

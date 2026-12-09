@@ -40,12 +40,20 @@ export function visionCoverage(cone, forward, lateral) {
     * (1 - smooth(cone.innerRangeSquared, cone.reachSquared, distanceSquared));
 }
 
+export function visionLight(cone, forward, lateral, coverage = visionCoverage(cone, forward, lateral)) {
+  if (coverage === 0) return 0;
+  const distance = Math.sqrt(forward ** 2 + lateral ** 2 * .76);
+  return coverage * (1 - .88 * clamp(distance / cone.reach));
+}
+
 export function createLevelVision() {
   const shade = document.createElement("canvas");
   const view = document.createElement("canvas");
+  const gameplay = document.createElement("canvas");
   const actorLayer = document.createElement("canvas");
   const shadePaint = shade.getContext("2d");
   const viewPaint = view.getContext("2d");
+  const gameplayPaint = gameplay.getContext("2d");
   const actorPaint = actorLayer.getContext("2d");
   let tint;
   let mask;
@@ -83,7 +91,7 @@ export function createLevelVision() {
         const exposed = visionCoverage(cone, forward, lateral);
         const nearX = ((scaleX * (col + .5) - playerX) / 73) ** 2;
         const relief = .32 * (1 - smooth(.12, 1, nearX + nearY));
-        tintPixels[pixel] = shadow * (1 - exposed) * (1 - relief);
+        tintPixels[pixel] = shadow * (1 - visionLight(cone, forward, lateral, exposed)) * (1 - relief);
         if (hasActors) visiblePixels[pixel] = 255 * smooth(.02, .70, exposed);
         forward += advance;
         lateral += cross;
@@ -113,9 +121,22 @@ export function createLevelVision() {
     ctx.drawImage(actorLayer, 0, 0, width, height);
   }
 
-  function darken(ctx, { width, height }) {
-    ctx.drawImage(shade, 0, 0, width, height);
+  function beginGameplay(ctx, { width, height, pixelScale }) {
+    if (gameplay.width !== ctx.canvas.width || gameplay.height !== ctx.canvas.height) {
+      gameplay.width = ctx.canvas.width;
+      gameplay.height = ctx.canvas.height;
+    }
+    gameplayPaint.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
+    gameplayPaint.clearRect(0, 0, width, height);
+    return gameplayPaint;
   }
 
-  return { prepare, drawActors, darken };
+  function drawGameplay(ctx, { width, height }) {
+    gameplayPaint.globalCompositeOperation = "source-atop";
+    gameplayPaint.drawImage(shade, 0, 0, width, height);
+    gameplayPaint.globalCompositeOperation = "source-over";
+    ctx.drawImage(gameplay, 0, 0, width, height);
+  }
+
+  return { prepare, beginGameplay, drawActors, drawGameplay };
 }
