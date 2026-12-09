@@ -219,10 +219,18 @@
       <header class="game-dialog-header"><h2 id="join-room-heading">Entrar em sala</h2></header>
       <fieldset class="room-fields">
         <div class="room-fields-grid">
-          <label>Código da sala <input class="room-code-field" name="code" placeholder="XXXX-XXXX" maxlength="16" spellcheck="false" autocapitalize="characters" autocomplete="off" required autofocus></label>
+          <div class="join-code-group">
+            <label for="join-code">Código da sala</label>
+            <div class="visibility-field">
+              <input class="room-code-field" id="join-code" name="code" type="password" placeholder="XXXX-XXXX" maxlength="16" spellcheck="false" autocapitalize="characters" autocomplete="off" required autofocus>
+              <button class="visibility-toggle" id="join-code-reveal" type="button" aria-label="Mostrar código da sala" title="Mostrar código da sala" aria-controls="join-code" aria-pressed="false"></button>
+            </div>
+          </div>
           <label>Nome do jogador <input name="playerName" maxlength="24" autocomplete="nickname" required></label>
           <label id="join-password-field" hidden>Senha da sala <input name="password" type="password" maxlength="64" autocomplete="current-password" disabled></label>
         </div>
+        <ul class="room-list" id="join-room-preview" aria-label="Prévia da sala" aria-live="polite" hidden></ul>
+        <p class="join-room-preview-status" role="status" hidden></p>
         <div class="room-signal" aria-hidden="true"><i></i></div>
         <p class="room-form-status" role="status"></p>
         <div class="game-dialog-actions">

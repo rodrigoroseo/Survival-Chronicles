@@ -116,15 +116,18 @@ export function attachRooms(server) {
     if (room.public) scheduleDirectory();
   }
 
+  function roomListing(room, socket) {
+    const hostPing = room.players.get(room.host)?.ping;
+    return {
+      name: room.name, stage: FIRST_STAGE, count: room.players.size, inProgress: inProgress(room),
+      password: Boolean(room.password), waitlist: room.waitlist,
+      ping: hostPing == null || socket.rtt === null ? null : hostPing + socket.rtt,
+    };
+  }
+
   function directoryFor(socket) {
-    const entries = [...rooms.values()].filter((room) => room.public).map((room) => {
-      const hostPing = room.players.get(room.host)?.ping;
-      return {
-        code: room.code, name: room.name, stage: FIRST_STAGE, count: room.players.size, inProgress: inProgress(room),
-        password: Boolean(room.password), waitlist: room.waitlist,
-        ping: hostPing == null || socket.rtt === null ? null : hostPing + socket.rtt,
-      };
-    });
+    const entries = [...rooms.values()].filter((room) => room.public)
+      .map((room) => ({ code: room.code, ...roomListing(room, socket) }));
     send(socket, { type: "directory", rooms: entries });
   }
 
@@ -217,6 +220,7 @@ export function attachRooms(server) {
       directoryFor(socket);
       return;
     }
+    if (action === "preview-room") return roomListing(lookup(fields.code), socket);
     if (action === "cancel-join") {
       const candidate = socket.candidate;
       if (candidate) {

@@ -20,26 +20,26 @@ export function addRoomOptions(rooms, signal) {
   roomPane.setAttribute("aria-labelledby", "tab-room-settings");
   roomPane.innerHTML = `
     <fieldset class="lobby-room-settings">
-      <label class="room-setting">
+      <label class="settings-card room-setting">
+        <span class="settings-card-title">Sala pública <small>Mostrar a sala no diretório.</small></span>
         <input class="game-checkbox" name="public" type="checkbox">
-        <span>Sala pública <small>Mostrar a sala no diretório.</small></span>
       </label>
-      <div class="room-setting-group">
+      <div class="settings-card room-setting-group">
         <label class="room-setting">
+          <span class="settings-card-title">Adicionar senha <small>Exigir uma senha para entrar.</small></span>
           <input class="game-checkbox" name="locked" type="checkbox">
-          <span>Adicionar senha <small>Exigir uma senha para entrar.</small></span>
         </label>
         <div class="room-password">
           <label class="room-password-label" for="room-password">Senha da sala</label>
-          <div class="room-password-field">
+          <div class="room-password-field visibility-field">
             <input id="room-password" name="password" type="password" maxlength="64" autocomplete="new-password" disabled>
             <button class="visibility-toggle" type="button" aria-label="Mostrar senha" title="Mostrar senha" aria-pressed="false" aria-controls="room-password" disabled></button>
           </div>
         </div>
       </div>
-      <label class="room-setting">
+      <label class="settings-card room-setting">
+        <span class="settings-card-title">Lista de espera <small>Pedir aprovação do líder para entrar.</small></span>
         <input class="game-checkbox" name="waitlist" type="checkbox">
-        <span>Lista de espera <small>Pedir aprovação do líder para entrar.</small></span>
       </label>
     </fieldset>
     <p class="room-settings-status" role="status"></p>

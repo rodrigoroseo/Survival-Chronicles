@@ -18,8 +18,8 @@ import "./ui-frame.js";
       </header>
       <div class="audio-options-channels">
         ${Object.entries(labels).map(([name, label]) => `
-          <div class="audio-channel" data-channel-name="${name}">
-            <label class="audio-channel-title" for="audio-volume-${name}">${label}</label>
+          <div class="settings-card audio-channel" data-channel-name="${name}">
+            <label class="settings-card-title" for="audio-volume-${name}">${label}</label>
             <output for="audio-volume-${name}" aria-hidden="true">50%</output>
             <input type="range" id="audio-volume-${name}" min="0" max="100" value="50">
             <label class="audio-channel-mute">

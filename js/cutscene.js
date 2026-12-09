@@ -18,20 +18,26 @@ import "./audio-settings.js";
   const playButton = document.getElementById("cutscene-play");
   const pauseButton = document.getElementById("cutscene-pause");
   const perspective = document.getElementById("cutscene-perspective");
-  const perspectiveScreen = perspective.querySelector(".perspective-screen");
   const perspectiveSound = document.getElementById("perspective-sound");
-  const media = [video, voice, music, effects];
-  let scene;
-  let tracks = [];
-  let request = 0;
-  let playing = false;
+  const stages = [intro, { duration: 3.7 }, characterScene];
+  let stage = 0;
+  let media = [];
+  let startedAt = null;
+  let pausedAt = 0;
+  let ticker;
+  let generation = 0;
   let pending = false;
+  let complete = false;
+
+  function position(now = performance.now()) {
+    return startedAt === null ? pausedAt : Math.max(0, (now - startedAt) / 1000);
+  }
 
   function applyVolumes() {
     const musicGain = settings.gain("music");
     const effectsGain = settings.gain("effects");
-    const time = video.currentTime;
-    const endFade = Number.isFinite(video.duration) ? (video.duration - time) / 2.4 : 1;
+    const time = position();
+    const endFade = (stages[stage].duration - time) / 2.4;
     music.volume = .16 * musicGain * Math.max(0, Math.min(1, time / .65, endFade));
     effects.volume = .5 * effectsGain;
     perspectiveSound.volume = effects.volume;
@@ -39,7 +45,7 @@ import "./audio-settings.js";
   }
 
   function showOverlay(message, action) {
-    closePerspective();
+    perspective.hidden = true;
     overlay.hidden = false;
     pauseButton.hidden = true;
     status.textContent = message;
@@ -48,13 +54,15 @@ import "./audio-settings.js";
   }
 
   function stopPlayback() {
-    request++;
-    playing = false;
+    generation++;
     pending = false;
+    startedAt = null;
+    clearInterval(ticker);
     for (const element of media) element.pause();
   }
 
   function pauseScene(message, action) {
+    pausedAt = Math.min(position(), stages[stage].duration);
     stopPlayback();
     showOverlay(message, action);
   }
@@ -77,75 +85,20 @@ import "./audio-settings.js";
     perspective.querySelector(".perspective-roster").replaceChildren(...roster);
   }
 
-  function closePerspective() {
-    if (perspective.hidden) return false;
-    perspectiveSound.pause();
-    perspective.hidden = true;
-    return true;
-  }
-
-  async function playPerspective() {
-    stopPlayback();
-    const id = request;
-    pauseButton.hidden = true;
-    perspective.hidden = false;
-    const animation = perspectiveScreen.getAnimations()[0];
-    const duration = animation?.effect.getComputedTiming().endTime ?? 3700;
-    const transition = new AbortController();
-    let timeout;
-    const elapsed = new Promise((resolve) => {
-      // Audio can complete the transition even when the browser skips painting a hidden tab.
-      perspectiveSound.addEventListener("ended", resolve, { once: true, signal: transition.signal });
-      timeout = setTimeout(resolve, duration);
-    });
-    perspectiveSound.currentTime = 0;
-    perspectiveSound.play().catch(() => {});
-    await Promise.race([elapsed, animation?.finished ?? elapsed]).catch(() => {});
-    clearTimeout(timeout);
-    transition.abort();
-    if (request !== id || perspective.hidden) return;
-    perspectiveSound.pause();
-    loadScene(characterScene);
-  }
-
-  function alignTracks(force = false) {
-    const time = video.currentTime;
-    applyVolumes();
-    for (const track of tracks) {
-      if (force || Math.abs(track.currentTime - time) > .09) {
-        track.currentTime = time;
-      }
+  function loadStage(index, time) {
+    for (const element of media) element.pause();
+    stage = index;
+    const scene = stages[stage];
+    const animating = stage === 1;
+    perspective.hidden = !animating;
+    pauseButton.hidden = animating || startedAt === null;
+    if (animating) {
+      media = [perspectiveSound];
+      for (const animation of perspective.getAnimations({ subtree: true })) animation.currentTime = time * 1000;
+      perspectiveSound.currentTime = time;
+      return;
     }
-  }
-
-  async function playScene() {
-    if (pending || playing) return;
-    const resumeAt = video.currentTime;
-    const id = ++request;
-    pending = true;
-    alignTracks(true);
-    try {
-      await Promise.all([video, ...tracks].map((element) => element.play()));
-      if (request !== id) return;
-      pending = false;
-      playing = true;
-      alignTracks(true);
-      if (closePerspective()) video.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 360, easing: "ease-out" });
-      overlay.hidden = true;
-      pauseButton.hidden = false;
-      if (document.activeElement === playButton) pauseButton.focus({ preventScroll: true });
-    } catch {
-      if (request !== id) return;
-      pauseScene("Cutscene de abertura", "Reproduzir cutscene");
-      video.currentTime = resumeAt;
-    }
-  }
-
-  function loadScene(nextScene) {
-    stopPlayback();
-    pauseButton.hidden = true;
-    scene = nextScene;
-    tracks = scene.effects ? [voice, music, effects] : [voice, music];
+    media = scene.effects ? [voice, music, effects, video] : [voice, music, video];
     video.src = scene.video;
     voice.src = scene.voice;
     music.src = scene.music ?? "src/cutscene/suspenseful-dark-background.mp3";
@@ -155,7 +108,55 @@ import "./audio-settings.js";
       effects.removeAttribute("src");
       effects.load();
     }
-    playScene();
+    for (const element of media) element.currentTime = time;
+  }
+
+  function tick() {
+    if (startedAt === null) return;
+    // Keep the timeline independent of video decoding and of delayed background timers.
+    const now = performance.now();
+    let next = stage;
+    while (next < stages.length && position(now) >= stages[next].duration) {
+      startedAt += stages[next++].duration * 1000;
+    }
+    if (next === stages.length) {
+      stopPlayback();
+      pausedAt = 0;
+      complete = true;
+      showOverlay("Fim da cutscene", "Rever cutscenes");
+      return;
+    }
+    const time = position(now);
+    if (next !== stage) loadStage(next, time);
+    applyVolumes();
+    for (const element of media) {
+      if (element === video && document.hidden) continue;
+      if (element.error || element.ended || time >= element.duration) continue;
+      if (!element.seeking && time - element.currentTime > .28) element.currentTime = time;
+      if (element.paused) element.play().catch(() => {});
+    }
+  }
+
+  async function playScene() {
+    if (pending || startedAt !== null) return;
+    const id = ++generation;
+    pending = true;
+    const primaryAudio = media[0];
+    primaryAudio.currentTime = pausedAt;
+    applyVolumes();
+    try {
+      await primaryAudio.play();
+      if (generation !== id) return;
+      pending = false;
+      startedAt = performance.now() - Math.max(pausedAt, primaryAudio.currentTime) * 1000;
+      overlay.hidden = true;
+      pauseButton.hidden = stage === 1;
+      ticker = setInterval(tick, 200);
+      tick();
+      if (document.activeElement === playButton && !pauseButton.hidden) pauseButton.focus({ preventScroll: true });
+    } catch {
+      if (generation === id) pauseScene("Cutscene de abertura", "Reproduzir cutscene");
+    }
   }
 
   if (!characterScene?.video || !characterScene.voice) {
@@ -166,38 +167,31 @@ import "./audio-settings.js";
   video.muted = true;
   voice.volume = .95;
   preparePerspective();
-  applyVolumes();
   window.addEventListener("sc-audio-state", applyVolumes);
-
-  video.addEventListener("timeupdate", () => {
-    if (playing && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) alignTracks();
-  });
-  video.addEventListener("waiting", () => {
-    if (playing) tracks.forEach((track) => track.pause());
-  });
-  video.addEventListener("playing", () => {
-    if (!playing) return;
-    const id = request;
-    alignTracks(true);
-    Promise.all(tracks.map((track) => track.play())).catch(() => {
-      if (request === id) pauseScene("Cutscene pausada", "Continuar cutscene");
+  document.addEventListener("visibilitychange", tick);
+  window.addEventListener("focus", tick);
+  window.addEventListener("pageshow", tick);
+  for (const element of [video, voice, music, effects, perspectiveSound]) {
+    element.addEventListener("loadedmetadata", tick);
+    element.addEventListener("ended", tick);
+    element.addEventListener("error", () => {
+      if (media.includes(element) && (element === video || element === voice)) {
+        pauseScene("Não foi possível carregar a cutscene.");
+      }
     });
-  });
-  video.addEventListener("ended", () => {
-    if (scene === intro) playPerspective();
-    else pauseScene("Fim da cutscene", "Rever cutscenes");
-  });
-  for (const element of media) {
-    element.addEventListener("error", () => pauseScene("Não foi possível carregar a cutscene."));
   }
   playButton.addEventListener("click", () => {
-    if (video.ended) loadScene(intro);
-    else playScene();
+    if (complete) {
+      complete = false;
+      loadStage(0, 0);
+    }
+    playScene();
   });
   pauseButton.addEventListener("click", () => {
     pauseScene("Cutscene pausada", "Continuar cutscene");
     playButton.focus({ preventScroll: true });
   });
 
-  loadScene(intro);
+  loadStage(0, 0);
+  playScene();
 })();

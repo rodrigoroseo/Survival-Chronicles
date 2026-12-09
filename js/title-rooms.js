@@ -1,4 +1,5 @@
 import { normalizeRoomCode } from "../shared/rooms.js";
+import { renderRoomListing } from "./room-listing.js";
 import "./rooms.js";
 
 const rooms = window.SCRooms;
@@ -10,9 +11,16 @@ const newAction = document.getElementById("new-campaign-action");
 const savedAction = document.getElementById("saved-campaign-action");
 const modes = [...create.querySelectorAll("[data-campaign-mode]")];
 const joinForm = join.querySelector("form");
+const codeField = joinForm.elements.code;
+const revealCode = document.getElementById("join-code-reveal");
+const roomPreview = document.getElementById("join-room-preview");
+const previewStatus = join.querySelector(".join-room-preview-status");
 const passwordField = document.getElementById("join-password-field");
 const nameKey = "sc_player_name";
 let activeRequest = null;
+let previewVersion = 0;
+let previewTimer;
+let previewCode;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 function show(dialog) {
@@ -35,16 +43,76 @@ function requirePassword(required) {
 }
 
 export function openJoin(room) {
-  joinForm.elements.code.value = room?.code || "";
+  codeField.value = room?.code || "";
+  setCodeVisible(false);
   joinForm.elements.password.value = "";
-  requirePassword(Boolean(room?.password));
+  requirePassword(false);
   show(join);
+  refreshPreview(room);
   if (room) (room.password ? joinForm.elements.password : joinForm.elements.playerName).focus();
 }
 
-joinForm.elements.code.addEventListener("input", () => {
-  const code = normalizeRoomCode(joinForm.elements.code.value);
-  requirePassword(Boolean(rooms.directory.find((room) => room.code === code)?.password));
+function setCodeVisible(visible) {
+  codeField.type = visible ? "text" : "password";
+  revealCode.setAttribute("aria-pressed", String(visible));
+  revealCode.title = visible ? "Ocultar código da sala" : "Mostrar código da sala";
+}
+
+function showPreview(room) {
+  const existing = roomPreview.firstElementChild;
+  const row = renderRoomListing(room, existing ?? undefined);
+  if (!existing) {
+    row.querySelector(".join").remove();
+    roomPreview.append(row);
+  }
+  roomPreview.hidden = false;
+  previewStatus.hidden = true;
+  requirePassword(room.password);
+}
+
+function refreshPreview(suggestedRoom) {
+  clearTimeout(previewTimer);
+  const version = ++previewVersion;
+  const code = normalizeRoomCode(codeField.value);
+  if (code !== previewCode) {
+    roomPreview.replaceChildren();
+    roomPreview.hidden = true;
+    requirePassword(false);
+  }
+  previewCode = code;
+  previewStatus.hidden = true;
+  if (!code) return;
+
+  const cached = suggestedRoom ?? rooms.directory.find((entry) => entry.code === code);
+  if (cached) showPreview(cached);
+  else {
+    previewStatus.textContent = "Buscando sala…";
+    previewStatus.hidden = false;
+  }
+  previewTimer = setTimeout(async () => {
+    try {
+      const room = await rooms.preview(code);
+      if (version === previewVersion && join.open && !activeRequest) showPreview(room);
+    } catch (error) {
+      if (version !== previewVersion || !join.open || activeRequest) return;
+      if (cached && error.code !== "ROOM_MISSING") return;
+      roomPreview.hidden = true;
+      requirePassword(false);
+      previewStatus.textContent = error.message;
+      previewStatus.hidden = false;
+    }
+  }, 180);
+}
+
+revealCode.addEventListener("click", () => setCodeVisible(codeField.type === "password"));
+codeField.addEventListener("input", () => refreshPreview());
+join.addEventListener("close", () => {
+  ++previewVersion;
+  clearTimeout(previewTimer);
+  previewCode = undefined;
+  roomPreview.replaceChildren();
+  roomPreview.hidden = true;
+  setCodeVisible(false);
 });
 
 for (const button of modes) {
@@ -81,6 +149,7 @@ for (const dialog of [create, join]) {
       }
     }
     const operation = { dialog, abandoned: false };
+    if (dialog === join) previewStatus.hidden = true;
     activeRequest = operation;
     fields.disabled = true;
     dialog.dataset.connection = "pending";
@@ -92,7 +161,7 @@ for (const dialog of [create, join]) {
       });
       if (!operation.abandoned && dialog.open) {
         dialog.dataset.connection = "linked";
-        status.textContent = `Conexão estabelecida · ${rooms.room.code}`;
+        status.textContent = "Conexão estabelecida.";
         window.SCSession.playUI("confirm");
         if (!reducedMotion.matches) await new Promise((resolve) => setTimeout(resolve, 540));
       }

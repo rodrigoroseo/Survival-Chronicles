@@ -133,7 +133,7 @@ async function request(action, data, onWaiting) {
       waiting.delete(id);
       reject(connectionError());
       // Uma ação pode ter chegado ao servidor mesmo sem resposta. A queda libera ou permite retomar a vaga.
-      peer.close();
+      if (action !== "preview-room") peer.close();
     }, 6500);
     waiting.set(id, { resolve, reject, timer, onWaiting });
     peer.send(JSON.stringify({ id, action, data }));
@@ -205,6 +205,7 @@ window.SCRooms = {
   get directory() { return directory; },
   restore,
   leave,
+  preview(code) { return request("preview-room", { code }); },
   async enter(action, data, onWaiting) {
     accept(await request(action, data, onWaiting));
   },

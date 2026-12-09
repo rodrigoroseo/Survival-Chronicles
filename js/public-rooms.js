@@ -1,11 +1,11 @@
-import { pingLevel, PLAYER_LIMIT } from "../shared/rooms.js";
+import { PLAYER_LIMIT } from "../shared/rooms.js";
+import { renderRoomListing } from "./room-listing.js";
 import { openJoin } from "./title-rooms.js";
 
 const rooms = window.SCRooms;
 const dialog = document.getElementById("public-rooms-dialog");
 const preview = document.getElementById("public-room-preview");
 const directory = document.getElementById("public-room-directory");
-const template = document.getElementById("public-room-entry");
 const previous = document.getElementById("public-previous");
 const next = document.getElementById("public-next");
 const pagination = document.getElementById("public-pagination");
@@ -20,32 +20,14 @@ function score(room) {
 function renderList(list, entries) {
   const rows = new Map([...list.children].map((row) => [row.dataset.roomCode, row]));
   entries.forEach((room, index) => {
-    let row = rows.get(room.code);
+    const row = renderRoomListing(room, rows.get(room.code));
     rows.delete(room.code);
-    if (!row) {
-      row = template.content.firstElementChild.cloneNode(true);
-      row.dataset.roomCode = room.code;
-    }
+    row.dataset.roomCode = room.code;
     const full = room.count >= PLAYER_LIMIT;
-    const name = row.querySelector("strong");
-    name.textContent = room.name;
-    name.title = room.name;
-    row.querySelector(".public-room-stage").textContent = room.stage;
-    row.querySelector("em").textContent = `${room.count}/${PLAYER_LIMIT}`;
-    const status = row.querySelector("u");
-    status.textContent = room.inProgress ? "Em partida" : "Sala de espera";
-    status.classList.toggle("room-in-progress", room.inProgress);
-    row.querySelector("b").textContent = room.password ? "Com senha" : "Sem senha";
-    const waitlist = row.querySelector("small");
-    waitlist.textContent = "Lista de espera";
-    waitlist.hidden = !room.waitlist;
     const button = row.querySelector("button");
     button.disabled = full || room.inProgress;
     button.firstElementChild.textContent = full ? "Cheia" : "Entrar";
     button.setAttribute("aria-label", full ? `${room.name}, sala cheia` : `Entrar em ${room.name}`);
-    const signal = row.querySelector(".signal");
-    signal.dataset.level = pingLevel(room.ping);
-    signal.querySelector("title").textContent = room.ping === null ? "Medindo conexão…" : `Estimativa via servidor: ${room.ping} ms`;
     if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
   });
   for (const row of rows.values()) row.remove();
