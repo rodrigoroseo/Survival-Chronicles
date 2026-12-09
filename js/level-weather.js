@@ -127,26 +127,24 @@ export function createLevelWeather() {
   function paintFog(ctx, { width, height, cameraX, time, reduceMotion }) {
     const t = reduceMotion ? 0 : time;
     const haze = ctx.createLinearGradient(0, 0, 0, height);
-    haze.addColorStop(0, "#4d59723d");
-    haze.addColorStop(.32, "#57597344");
-    haze.addColorStop(.60, "#716d854d");
-    haze.addColorStop(.83, "#87839761");
-    haze.addColorStop(1, "#66627452");
+    haze.addColorStop(.3, "transparent");
+    haze.addColorStop(.56, "#534f681f");
+    haze.addColorStop(.78, "#7d7c8d53");
+    haze.addColorStop(1, "#5d596943");
     ctx.fillStyle = haze;
     ctx.fillRect(0, 0, width, height);
 
-    for (let band = 0; band < 4; band++) {
-      const spacing = 346 - band * 32;
-      const scroll = cameraX * (.43 + band * .065) - t * (6 + band * 4);
+    for (let band = 0; band < 2; band++) {
+      const spacing = 278 - band * 42;
+      const scroll = cameraX * (.54 + band * .09) - t * (8 + band * 8);
       const first = Math.floor((scroll - 570) / spacing);
       const last = Math.floor((scroll + width + 100) / spacing);
       for (let i = first; i <= last; i++) {
         const seed = i + band * 73;
         const x = i * spacing - scroll + unit(seed) * 154;
-        const y = height * (-.13 + band * .25 + unit(seed + 8) * .12) + Math.sin(t * .31 + seed) * 17;
-        ctx.globalAlpha = .28 + band * .064 + unit(seed + 71) * .19;
-        ctx.drawImage(mist[wrap(seed, mist.length)], x, y, 398 + unit(seed + 31) * 196,
-          height * (.18 + unit(seed + 53) * .115));
+        const y = height * (.55 + band * .17 + unit(seed + 8) * .14) + Math.sin(t * .31 + seed) * 17;
+        ctx.globalAlpha = .38 + unit(seed + 71) * .23;
+        ctx.drawImage(mist[wrap(seed, mist.length)], x, y, 375 + unit(seed + 31) * 200, 69 + unit(seed + 53) * 59);
       }
     }
     ctx.globalAlpha = 1;
