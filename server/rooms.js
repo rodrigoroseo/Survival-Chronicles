@@ -1,0 +1,461 @@
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { performance } from "node:perf_hooks";
+import { WebSocket, WebSocketServer } from "ws";
+import { ROOM_ALPHABET, normalizeRoomCode, PLAYER_LIMIT, FIRST_STAGE } from "../shared/rooms.js";
+
+const RECONNECT_WINDOW = 30_000;
+const PING_INTERVAL = 4_000;
+const GAME_CHARACTERS = ["dante", "elisa", "marcos", "julia"];
+const QUEUE_WINDOW = 120_000;
+const DEFERRED = Symbol("waiting for admission");
+const BROWSER_COOKIE = "sc_room_browser";
+
+class RoomError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function text(value, max, field) {
+  const cleaned = typeof value === "string" && value.length <= max * 4
+    ? value.normalize("NFC").replace(/\s+/gu, " ").trim()
+    : "";
+  if (!cleaned || cleaned.length > max || /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u.test(cleaned)) {
+    throw new RoomError("INVALID", `Preencha ${field} com até ${max} caracteres.`);
+  }
+  return cleaned;
+}
+
+function send(socket, packet) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(packet));
+}
+
+function roster(room) {
+  return [...room.players.values()].map(({ id, name, character, ready, ping, socket, inGame }) => ({
+    id, name, character, ready, ping, online: Boolean(socket), inGame,
+  }));
+}
+
+function inProgress(room) {
+  return [...room.players.values()].some((player) => player.inGame);
+}
+
+function roomState(room, player) {
+  return {
+    code: room.code, name: room.name, host: room.host, players: roster(room), inProgress: inProgress(room),
+    settings: { public: room.public, password: Boolean(room.password), waitlist: room.waitlist },
+    queue: room.host === player.id ? [...room.queue.values()].map(({ id, name, socket }) => ({ id, name, ping: socket.rtt })) : [],
+  };
+}
+
+function broadcast(room, packet, except) {
+  for (const { socket } of room.players.values()) {
+    if (socket !== except) send(socket, packet);
+  }
+}
+
+export function attachRooms(server) {
+  const rooms = new Map();
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+  const secret = randomBytes(32);
+  const sign = (type, value) => createHmac("sha256", secret).update(type + ":" + value).digest("hex");
+  let directoryTimer;
+
+  wss.on("headers", (headers, request) => {
+    if (request.roomBrowserCookie) {
+      headers.push(`Set-Cookie: ${BROWSER_COOKIE}=${request.roomBrowserCookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`);
+    }
+  });
+
+  server.on("upgrade", (request, socket, head) => {
+    if (request.url?.split("?")[0] !== "/ws/rooms") return;
+    socket.on("error", () => socket.destroy());
+    const header = request.headers.origin || "";
+    const origin = URL.canParse(header) ? new URL(header) : null;
+    if (!origin || !["http:", "https:"].includes(origin.protocol) || origin.host.toLowerCase() !== request.headers.host?.toLowerCase()) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    const cookie = request.headers.cookie?.split(";").map((part) => part.trim())
+      .find((part) => part.startsWith(BROWSER_COOKIE + "="))?.slice(BROWSER_COOKIE.length + 1);
+    const match = /^([0-9a-f-]{36})\.([0-9a-f]{64})$/.exec(cookie || "");
+    const valid = match && timingSafeEqual(Buffer.from(match[2]), Buffer.from(sign("browser", match[1])));
+    const browserId = valid ? match[1] : randomUUID();
+    if (!valid) request.roomBrowserCookie = browserId + "." + sign("browser", browserId);
+    wss.handleUpgrade(request, socket, head, (peer) => {
+      peer.browserId = browserId;
+      wss.emit("connection", peer);
+    });
+  });
+
+  function newRoom(name) {
+    let code;
+    do {
+      const raw = Array.from({ length: 8 }, () => ROOM_ALPHABET[randomInt(ROOM_ALPHABET.length)]).join("");
+      code = normalizeRoomCode(raw);
+    } while (rooms.has(code));
+    const room = {
+      code, name, host: null, players: new Map(), chat: [], nextMessage: 0,
+      public: false, password: null, waitlist: false, queue: new Map(), banned: new Set(),
+    };
+    rooms.set(code, room);
+    return room;
+  }
+
+  function lookup(code) {
+    const room = rooms.get(normalizeRoomCode(code));
+    if (!room) throw new RoomError("ROOM_MISSING", "Sala não encontrada. Confira o código.");
+    return room;
+  }
+
+  function publish(room, except) {
+    for (const player of room.players.values()) {
+      if (player.socket !== except) send(player.socket, { type: "room", room: roomState(room, player) });
+    }
+    if (room.public) scheduleDirectory();
+  }
+
+  function directoryFor(socket) {
+    const entries = [...rooms.values()].filter((room) => room.public).map((room) => {
+      const hostPing = room.players.get(room.host)?.ping;
+      return {
+        code: room.code, name: room.name, stage: FIRST_STAGE, count: room.players.size, inProgress: inProgress(room),
+        password: Boolean(room.password), waitlist: room.waitlist,
+        ping: hostPing == null || socket.rtt === null ? null : hostPing + socket.rtt,
+      };
+    });
+    send(socket, { type: "directory", rooms: entries });
+  }
+
+  function scheduleDirectory() {
+    if (directoryTimer) return;
+    directoryTimer = setTimeout(() => {
+      directoryTimer = null;
+      for (const socket of wss.clients) if (socket.watching) directoryFor(socket);
+    }, 120);
+  }
+
+  function replyError(socket, id, error) {
+    send(socket, { type: "reply", id, error: { code: error.code, message: error.message } });
+  }
+
+  function unqueue(candidate) {
+    clearTimeout(candidate.expiry);
+    candidate.room.queue.delete(candidate.id);
+    candidate.socket.candidate = null;
+  }
+
+  function rejectCandidate(candidate, code, message) {
+    unqueue(candidate);
+    replyError(candidate.socket, candidate.requestId, new RoomError(code, message));
+  }
+
+  function promote(room, player) {
+    room.host = player.id;
+    send(player.socket, { type: "notice", message: "Você agora é o líder da sala." });
+  }
+
+  function remove(room, player) {
+    clearTimeout(player.expiry);
+    room.players.delete(player.id);
+    if (!room.players.size) {
+      rooms.delete(room.code);
+      for (const candidate of room.queue.values()) rejectCandidate(candidate, "ROOM_MISSING", "A sala foi encerrada.");
+      if (room.public) scheduleDirectory();
+      return;
+    }
+    if (player.id === room.host) {
+      const remaining = [...room.players.values()];
+      promote(room, remaining.find((member) => member.socket) || remaining[0]);
+    }
+    publish(room);
+  }
+
+  function ping(socket) {
+    socket.probeAt = performance.now();
+    socket.ping();
+  }
+
+  function bind(socket, room, player) {
+    clearTimeout(player.expiry);
+    player.socket = socket;
+    player.ping = socket.rtt;
+    socket.membership = { room, player };
+    if (socket.probeAt === undefined) ping(socket);
+    publish(room, socket);
+    return { playerId: player.id, token: player.token, room: roomState(room, player), chat: room.chat };
+  }
+
+  function checkAdmission(socket, room) {
+    if (room.banned.has(socket.browserId)) throw new RoomError("BANNED", "Você foi banido desta sala.");
+    if (room.players.size >= PLAYER_LIMIT) throw new RoomError("ROOM_FULL", "A sala já tem quatro jogadores.");
+    if (inProgress(room)) throw new RoomError("ROOM_STARTED", "A partida já começou.");
+  }
+
+  function reserved(room, player, character) {
+    return [...room.players.values()].some((other) => other !== player && other.ready && other.character === character);
+  }
+
+  function add(socket, room, name) {
+    checkAdmission(socket, room);
+    const player = {
+      id: randomUUID(), token: randomUUID(), browserId: socket.browserId, name,
+      character: GAME_CHARACTERS.find((id) => !reserved(room, null, id)),
+      ready: false, inGame: false, lastChat: -Infinity,
+    };
+    room.players.set(player.id, player);
+    room.host ??= player.id;
+    return bind(socket, room, player);
+  }
+
+  function dispatch(socket, { action, data, id }) {
+    const membership = socket.membership;
+    const fields = data && typeof data === "object" ? data : {};
+    if (action === "watch-public") {
+      socket.watching = true;
+      directoryFor(socket);
+      return;
+    }
+    if (action === "cancel-join") {
+      const candidate = socket.candidate;
+      if (candidate) {
+        rejectCandidate(candidate, "CANCELED", "Pedido cancelado.");
+        publish(candidate.room);
+      }
+      return;
+    }
+    if (["create", "join", "resume"].includes(action)) {
+      if (membership) throw new RoomError("ALREADY_JOINED", "Saia da sala atual antes de entrar em outra.");
+      if (socket.candidate) throw new RoomError("ALREADY_QUEUED", "Você já está na lista de espera.");
+      if (action === "resume") {
+        const room = lookup(fields.code);
+        const player = room.players.get(fields.playerId);
+        if (!player || player.token !== fields.token) throw new RoomError("ROOM_MISSING", "Sua sessão nessa sala expirou.");
+        if (player.socket) throw new RoomError("SESSION_ACTIVE", "Esta sessão está em uso em outra aba.");
+        return bind(socket, room, player);
+      }
+      const name = text(fields.playerName, 24, "o nome do jogador");
+      const room = action === "create" ? newRoom(text(fields.roomName, 40, "o nome da sala")) : lookup(fields.code);
+      checkAdmission(socket, room);
+      if (room.password) {
+        if (typeof fields.password !== "string" || fields.password.length > 64 || !fields.password) {
+          throw new RoomError("PASSWORD_REQUIRED", "Esta sala exige uma senha.");
+        }
+        const hash = sign(room.code, fields.password);
+        if (!timingSafeEqual(Buffer.from(hash), Buffer.from(room.password))) {
+          throw new RoomError("WRONG_PASSWORD", "Senha incorreta. Tente novamente.");
+        }
+      }
+      if (room.waitlist) {
+        if (room.queue.size >= 24) throw new RoomError("QUEUE_FULL", "A lista de espera está cheia.");
+        const candidate = { id: randomUUID(), name, socket, room, requestId: id };
+        candidate.expiry = setTimeout(() => {
+          rejectCandidate(candidate, "QUEUE_TIMEOUT", "O líder não respondeu ao pedido a tempo.");
+          publish(room);
+        }, QUEUE_WINDOW);
+        room.queue.set(candidate.id, candidate);
+        socket.candidate = candidate;
+        send(socket, { type: "waiting", id });
+        publish(room);
+        return DEFERRED;
+      }
+      return add(socket, room, name);
+    }
+    if (!membership) throw new RoomError("NOT_JOINED", "Entre em uma sala primeiro.");
+    const { room, player } = membership;
+    if (["settings", "moderate", "admission", "start"].includes(action) && room.host !== player.id) {
+      throw new RoomError("HOST_ONLY", "Apenas o líder pode executar esta ação.");
+    }
+
+    switch (action) {
+      case "leave":
+        socket.membership = null;
+        remove(room, player);
+        break;
+      case "character":
+        if (!GAME_CHARACTERS.includes(fields.character)) throw new RoomError("INVALID", "Personagem inválido.");
+        if (player.character === fields.character) break;
+        if (inProgress(room)) throw new RoomError("ROOM_STARTED", "A partida já começou.");
+        if (reserved(room, player, fields.character)) throw new RoomError("CHARACTER_TAKEN", "Este personagem já foi selecionado por outro jogador.");
+        player.character = fields.character;
+        player.ready = false;
+        publish(room);
+        break;
+      case "ready":
+        if (inProgress(room)) throw new RoomError("ROOM_STARTED", "A partida já começou.");
+        if (typeof fields.ready !== "boolean") throw new RoomError("INVALID", "Estado de prontidão inválido.");
+        if (fields.ready && reserved(room, player, player.character)) {
+          throw new RoomError("CHARACTER_TAKEN", "Este personagem já foi selecionado por outro jogador.");
+        }
+        player.ready = fields.ready;
+        publish(room);
+        break;
+      case "chat": {
+        const message = text(fields.message, 250, "a mensagem");
+        const now = performance.now();
+        if (now - player.lastChat < 350) throw new RoomError("RATE_LIMIT", "Aguarde um momento para enviar outra mensagem.");
+        player.lastChat = now;
+        const entry = { id: ++room.nextMessage, playerId: player.id, name: player.name, message };
+        room.chat.push(entry);
+        if (room.chat.length > 60) room.chat.shift();
+        broadcast(room, { type: "chat", entry });
+        break;
+      }
+      case "settings": {
+        if ([fields.public, fields.waitlist, fields.locked].some((value) => typeof value !== "boolean")) {
+          throw new RoomError("INVALID", "Configurações inválidas.");
+        }
+        let password = fields.locked ? room.password : null;
+        if (fields.locked && (fields.password || !password)) {
+          if (typeof fields.password !== "string" || !fields.password.trim() || fields.password.length > 64) {
+            throw new RoomError("PASSWORD_REQUIRED", "Digite uma senha de até 64 caracteres.");
+          }
+          password = sign(room.code, fields.password);
+        }
+        if (password !== room.password) {
+          for (const candidate of room.queue.values()) rejectCandidate(candidate, "PASSWORD_CHANGED", "A senha da sala mudou. Envie um novo pedido.");
+        }
+        room.password = password;
+        room.public = fields.public;
+        room.waitlist = fields.waitlist;
+        publish(room);
+        scheduleDirectory();
+        break;
+      }
+      case "moderate": {
+        const target = room.players.get(fields.playerId);
+        if (!target || target === player) throw new RoomError("INVALID", "Jogador indisponível para esta ação.");
+        if (fields.operation === "promote") {
+          if (!target.socket) throw new RoomError("INVALID", "O jogador precisa estar conectado para assumir a liderança.");
+          promote(room, target);
+          publish(room);
+          break;
+        }
+        const ban = fields.operation === "ban";
+        if (!ban && fields.operation !== "kick") throw new RoomError("INVALID", "Ação inválida.");
+        if (ban) {
+          room.banned.add(target.browserId);
+          for (const candidate of room.queue.values()) {
+            if (candidate.socket.browserId === target.browserId) rejectCandidate(candidate, "BANNED", "Você foi banido desta sala.");
+          }
+        }
+        if (target.socket) {
+          target.socket.membership = null;
+          send(target.socket, { type: "removed", message: ban ? "Você foi banido desta sala." : "Você foi removido da sala pelo líder." });
+        }
+        remove(room, target);
+        break;
+      }
+      case "admission": {
+        const candidate = room.queue.get(fields.candidateId);
+        if (!candidate || candidate.socket.readyState !== WebSocket.OPEN) throw new RoomError("INVALID", "O pedido já saiu da lista.");
+        if (fields.accept === true) {
+          checkAdmission(candidate.socket, room);
+          unqueue(candidate);
+          send(candidate.socket, { type: "reply", id: candidate.requestId, data: add(candidate.socket, room, candidate.name) });
+        } else if (fields.accept === false) {
+          rejectCandidate(candidate, "DECLINED", "O líder recusou seu pedido de entrada.");
+          publish(room);
+        }
+        break;
+      }
+      case "return":
+        if (player.inGame) {
+          player.inGame = false;
+          publish(room);
+        }
+        break;
+      case "start": {
+        if (inProgress(room)) throw new RoomError("ROOM_STARTED", "A partida já começou.");
+        const guests = [...room.players.values()].filter((member) => member !== player);
+        if (guests.some((member) => !member.ready || !member.socket)) {
+          throw new RoomError("WAITING", "Aguarde os outros jogadores ficarem prontos.");
+        }
+        const characters = [...room.players.values()].map((member) => member.character);
+        if (new Set(characters).size !== characters.length) throw new RoomError("CHARACTER_TAKEN", "Escolham personagens diferentes antes de iniciar.");
+        for (const candidate of room.queue.values()) rejectCandidate(candidate, "ROOM_STARTED", "A partida começou antes da aprovação.");
+        for (const member of room.players.values()) {
+          member.ready = false;
+          member.inGame = true;
+          send(member.socket, { type: "start", character: member.character });
+        }
+        publish(room);
+        break;
+      }
+      default:
+        throw new RoomError("INVALID", "Ação inválida.");
+    }
+  }
+
+  wss.on("connection", (socket) => {
+    socket.rtt = null;
+    socket.on("error", () => socket.terminate());
+    socket.on("pong", () => {
+      if (socket.probeAt === undefined) return;
+      const rtt = Math.round(performance.now() - socket.probeAt);
+      const changed = socket.rtt !== rtt;
+      socket.rtt = rtt;
+      socket.probeAt = undefined;
+      const membership = socket.membership;
+      if (membership && membership.player.ping !== rtt) {
+        membership.player.ping = rtt;
+        publish(membership.room);
+      }
+      if (changed && socket.candidate) publish(socket.candidate.room);
+      if (changed && socket.watching) directoryFor(socket);
+    });
+    let rateWindow = performance.now();
+    let count = 0;
+    socket.on("message", (raw, binary) => {
+      if (binary) return;
+      const now = performance.now();
+      if (now - rateWindow >= 10_000) {
+        rateWindow = now;
+        count = 0;
+      }
+      if (++count > 80) {
+        socket.close(1008, "Muitas mensagens");
+        return;
+      }
+      let request;
+      try { request = JSON.parse(raw); } catch { return; }
+      if (!Number.isSafeInteger(request?.id)) return;
+      try {
+        const data = dispatch(socket, request);
+        if (data !== DEFERRED) send(socket, { type: "reply", id: request.id, data });
+      } catch (error) {
+        if (!(error instanceof RoomError)) console.error(error);
+        const response = error instanceof RoomError ? { code: error.code, message: error.message }
+          : { code: "SERVER", message: "O servidor não conseguiu concluir a ação." };
+        send(socket, { type: "reply", id: request.id, error: response });
+      }
+    });
+    socket.on("close", () => {
+      if (socket.candidate) {
+        const candidate = socket.candidate;
+        unqueue(candidate);
+        publish(candidate.room);
+      }
+      if (!socket.membership) return;
+      const { room, player } = socket.membership;
+      player.socket = null;
+      player.ping = null;
+      player.ready = false;
+      player.expiry = setTimeout(() => remove(room, player), RECONNECT_WINDOW);
+      publish(room);
+    });
+    ping(socket);
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const socket of wss.clients) {
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      if (socket.probeAt === undefined) ping(socket);
+      else if (performance.now() - socket.probeAt > PING_INTERVAL * 2) socket.terminate();
+    }
+  }, PING_INTERVAL);
+  heartbeat.unref();
+  wss.once("close", () => clearInterval(heartbeat));
+  return wss;
+}

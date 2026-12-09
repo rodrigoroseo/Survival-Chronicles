@@ -1,0 +1,189 @@
+.game-dialog.room-dialog {
+  width: min(35rem, calc(100vw - 1.5rem));
+}
+
+.room-dialog .game-panel {
+  background:
+    radial-gradient(ellipse at 83% 3%, #9b1e2838, transparent 58%),
+    linear-gradient(150deg, #382828a8, #12090de8),
+    url("../src/title-button-join.png") center / 35rem 9rem repeat;
+}
+
+.room-dialog[open] { animation: room-panel-in 380ms cubic-bezier(.18,.72,.23,1) both; }
+.room-dialog[open]::backdrop { animation: room-backdrop-in 340ms ease-out both; }
+.room-dialog [hidden] { display: none; }
+.room-dialog .game-panel { position: relative; }
+.room-cancel-link {
+  position: absolute;
+  left: clamp(1.18rem, 5vw, 2rem);
+  bottom: clamp(1.18rem, 5vw, 2rem);
+  padding: .42rem .65rem;
+  border: 1px solid #7b5f52;
+  color: #dfc4ac;
+  background: #29191d;
+}
+.room-cancel-link:hover { color: #fff1db; border-color: #c38770; }
+
+.room-fields {
+  display: grid;
+  min-inline-size: 0;
+  gap: 1rem;
+  padding: 1.05rem 0 0;
+  border: 0;
+}
+
+.campaign-modes, .room-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .68rem;
+}
+
+.campaign-modes button {
+  min-height: 2.85rem;
+  padding: .45rem .6rem;
+  border: 1px solid #785d50;
+  color: #dcc5af;
+  background: linear-gradient(#322327a0, #140d12c9), url("../src/title-button-join.png") center / cover;
+  box-shadow: inset 0 0 0 2px #080508a8;
+  transition: border-color 180ms, filter 180ms, box-shadow 180ms;
+}
+
+.campaign-modes button[aria-pressed="true"] {
+  color: #fff1dc;
+  border-color: #bc6c5c;
+  background: linear-gradient(#64252b9c, #2a0e13c4), url("../src/title-button-create.png") center / cover;
+  box-shadow: inset 0 0 0 2px #26070a, 0 0 16px #9a292737;
+}
+
+.campaign-modes button:hover { filter: brightness(1.2); }
+
+.room-fields label {
+  display: grid;
+  gap: .28rem;
+  color: #dfc6af;
+  font-weight: 600;
+}
+
+.room-fields input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  min-height: 2.65rem;
+  padding: .42rem .68rem;
+  border: 1px solid #856755;
+  border-radius: 2px;
+  color: #f0dbca;
+  font: inherit;
+  background: linear-gradient(120deg, #070406, #26181b);
+  box-shadow: inset 0 2px 5px #000c, 0 1px 0 #b7874933;
+}
+
+.room-fields input:focus-visible {
+  outline: 1px solid #d2866a;
+  outline-offset: 1px;
+}
+
+.room-code-field {
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .13em;
+}
+
+.room-save {
+  padding: .8rem;
+  border: 1px dashed #896a58;
+  background: #0d080c99;
+  animation: room-backdrop-in 240ms ease-out;
+}
+
+.room-save p { margin-top: .48rem; color: #cbb2a1; font-size: .9em; }
+.room-save input::file-selector-button {
+  margin-right: .65rem;
+  padding: .3rem .45rem;
+  border: 1px solid #977460;
+  color: #ead0bb;
+  font: inherit;
+  background: #322124;
+  cursor: pointer;
+}
+
+.room-form-status {
+  min-height: 1.25em;
+  margin: 0;
+  color: #ffac9a;
+  line-height: 1.25;
+}
+
+.room-dialog[data-connection="pending"] .room-form-status,
+.room-dialog[data-connection="linked"] .room-form-status { color: #eac9aa; }
+.room-dialog[data-connection="linked"] .game-panel { animation: room-linked 540ms ease-out both; }
+
+.room-signal {
+  position: relative;
+  overflow: hidden;
+  height: 2px;
+  margin-bottom: -.52rem;
+  background: linear-gradient(90deg, #71504550, #bd8d5c7a, #71504550);
+}
+.room-signal i {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, #de825e 45%, #ffedce 50%, #de825e 55%, transparent);
+}
+.room-dialog[data-connection="pending"] .room-signal i {
+  opacity: 1;
+  animation: room-scan 890ms linear infinite;
+}
+.room-dialog[data-connection="linked"] .room-signal i { opacity: 1; background: #d98b6b; }
+.room-dialog .game-dialog-actions { flex-wrap: wrap; }
+.room-dialog button:disabled { opacity: .53; cursor: default; }
+
+.game-dialog#public-rooms-dialog { width: min(47rem, calc(100vw - 1.5rem)); }
+.public-room-empty { padding: 1.4em; color: #bfa99b; text-align: center; }
+.rooms > .public-room-empty { padding-top: 78px; font-size: 18px; }
+.room-info { min-width: 0; }
+.room-info strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.room-info .public-room-stage { font-size: 14px; color: #cfb6a5; }
+.room-info .public-room-meta { gap: .5em; font-size: 13px; flex-wrap: wrap; }
+.public-room-meta b, .public-room-meta small { font: inherit; color: #d2ae88; }
+.room-info .room-in-progress { color: #d6a56f; }
+.room-list .join { flex: none; border: 1px solid #b65349; border-radius: 4px; background-color: #55161d; }
+.room-list .join:disabled { filter: saturate(.25); opacity: .56; }
+.room-list .signal[data-level="1"] rect:first-of-type { fill: #dd6055; }
+.room-list .signal[data-level="2"] rect:nth-of-type(-n+2) { fill: #e59550; }
+.room-list .signal[data-level="3"] rect:nth-of-type(-n+3) { fill: #d6b858; }
+.room-list .signal[data-level="4"] rect { fill: #75bd5d; }
+#public-rooms-dialog .room-list { padding: 0; margin: .6rem 0; }
+#public-rooms-dialog .room { min-height: 4rem; height: auto; padding: .25rem 0; }
+#public-rooms-dialog .thumb { width: clamp(3.4rem, 13vw, 7.5rem); height: 2.8rem; }
+#public-rooms-dialog .room-info { margin-left: .65rem; }
+#public-rooms-dialog .room-info strong { font-size: clamp(.91rem, 3vw, 1.15rem); }
+#public-rooms-dialog .join { width: clamp(3.5rem, 13vw, 6.2rem); height: 1.95rem; font-size: 1rem; }
+#public-rooms-dialog .signal { width: 17px; margin-inline: .4rem 0; }
+#public-pagination { display: flex; align-items: center; gap: .5rem; padding-right: .4rem; }
+#public-pagination[hidden] { display: none; }
+#public-pagination button { min-height: 2rem; min-width: 2rem; padding: .12rem; }
+
+@keyframes room-panel-in {
+  0% { opacity: 0; transform: translateY(12px) scale(.98); clip-path: inset(42% 0); }
+  46% { opacity: 1; }
+  100% { opacity: 1; transform: none; clip-path: inset(0); }
+}
+@keyframes room-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes room-scan { from { translate: -65% 0; } to { translate: 65% 0; } }
+@keyframes room-linked {
+  15% { filter: brightness(1.17); }
+  62% { opacity: 1; }
+  100% { opacity: .48; filter: brightness(1); }
+}
+
+@media (max-width: 425px) {
+  .room-fields-grid { grid-template-columns: 1fr; }
+  .campaign-modes button { line-height: 1.18; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-dialog[open], .room-dialog[open]::backdrop,
+  .room-dialog[data-connection] .game-panel, .room-dialog[data-connection] .room-signal i { animation: none; }
+}

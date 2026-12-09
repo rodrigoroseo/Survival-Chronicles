@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cutscene de abertura | Survival Chronicles</title>
+  <link rel="stylesheet" href="css/ui.css">
+  <link rel="stylesheet" href="css/cutscene.css">
+  <link rel="stylesheet" href="css/cutscene-perspective.css">
+  <script type="module">
+    import "./js/cutscene-scenes.js";
+    import "./js/audio-settings.js";
+    import "./js/ui-frame.js";
+    import "./js/session.js";
+    import "./js/ui.js";
+    import "./js/audio-options.js";
+    import "./js/cutscene.js";
+  </script>
+</head>
+<body>
+  <main class="cutscene" aria-label="Cutscene de abertura">
+    <video id="cutscene-video" muted playsinline preload="auto" aria-label="Animação de abertura com legendas"></video>
+    <audio id="cutscene-voice" preload="auto"></audio>
+    <audio id="cutscene-music" preload="auto"></audio>
+    <audio id="cutscene-effects" preload="auto"></audio>
+    <audio id="perspective-sound" src="assets/audio/cutscene/perspectiva.wav" preload="auto"></audio>
+    <section class="perspective" id="cutscene-perspective" aria-labelledby="perspective-name" hidden>
+      <div class="perspective-screen">
+        <div class="perspective-stage">
+          <div class="perspective-story">
+            <p class="perspective-kicker">Ponto de vista</p>
+            <div class="perspective-identity" role="status" aria-atomic="true">
+              <h1 id="perspective-name"></h1>
+              <p id="perspective-role"></p>
+            </div>
+            <ol class="perspective-roster" aria-hidden="true"></ol>
+          </div>
+          <figure class="perspective-art" aria-hidden="true">
+            <img id="perspective-portrait" alt="">
+          </figure>
+        </div>
+      </div>
+    </section>
+    <header class="cutscene-toolbar">
+      <a id="back-to-title" data-back-page="lobby" href="lobby.html">Voltar ao lobby</a>
+      <div class="cutscene-controls">
+        <button type="button" data-audio-options><span aria-hidden="true">⚙</span> Configurações</button>
+        <button class="ui-fullscreen" type="button" data-fullscreen aria-pressed="false" aria-label="Entrar em tela cheia" title="Entrar em tela cheia"><span class="ui-fullscreen-icon" aria-hidden="true"></span></button>
+      </div>
+    </header>
+    <section class="cutscene-overlay" id="cutscene-overlay" aria-label="Controles da cutscene">
+      <div class="cutscene-card" data-game-frame>
+        <div class="game-panel">
+          <p id="cutscene-status" role="status">Carregando cutscene…</p>
+          <div class="game-dialog-actions"><button id="cutscene-play" type="button" hidden>Reproduzir cutscene</button></div>
+        </div>
+      </div>
+    </section>
+    <button class="cutscene-pause" id="cutscene-pause" type="button" hidden>Pausar</button>
+  </main>
+</body>
+</html>

@@ -1,0 +1,220 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.4 Georgia, "Times New Roman", serif;
+  color: #eee1d2;
+  background: #120e11;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100dvh; overflow: hidden; }
+body::before {
+  content: "";
+  position: fixed;
+  inset: -20px;
+  background: linear-gradient(#100e13b8, #110c10e6), url("../src/camp/camp-bg.png") center / cover;
+  filter: blur(14px);
+  pointer-events: none;
+}
+button, select { font: inherit; color: inherit; }
+a { color: inherit; text-decoration: none; }
+button, select { cursor: pointer; }
+:focus-visible { outline: 2px solid #f2bd88; outline-offset: 4px; }
+
+.camp-stage { position: fixed; inset: 0; display: grid; place-items: center; overflow: hidden; }
+.camp-map {
+  position: relative;
+  width: min(100vw, calc(100dvh * 1672 / 941));
+  aspect-ratio: 1672 / 941;
+  isolation: isolate;
+  overflow: hidden;
+  box-shadow: 0 0 70px #000c;
+}
+.camp-world, .camp-base, .camp-midground, .camp-near, .camp-cloth, .camp-waterfall, .camp-occlusion, .camp-hotspots {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.camp-world {
+  transform: translate3d(var(--world-x, 0px), var(--world-y, 0px), 0) scale(1.012);
+  will-change: transform;
+}
+.camp-near {
+  transform: translate3d(var(--near-x, 0px), var(--near-y, 0px), 0) scale(1.02);
+  will-change: transform;
+}
+.camp-base, .camp-cloth image, .camp-occlusion image { filter: brightness(.89) saturate(.94); }
+.camp-map::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 54% 55%, transparent 40%, #0b080d58 100%);
+  pointer-events: none;
+}
+.camp-waterfall { mix-blend-mode: screen; opacity: .94; }
+.water-streaks { animation: waterfall 1s linear infinite; }
+.water-foam { animation: whitewater .62s linear infinite; opacity: .63; }
+@keyframes waterfall {
+  to { transform: translateY(48px); }
+}
+@keyframes whitewater {
+  to { transform: translateY(36px); }
+}
+.cloth-motion { animation: cloth-wind 3.7s ease-in-out infinite; }
+.cloth-fast { animation-duration: 2.7s; animation-delay: -.85s; }
+.cloth-offset { animation-duration: 4.4s; animation-delay: -2.3s; }
+.chain-motion { transform-origin: 1484px 451px; animation: chain-swing 3.3s ease-in-out infinite alternate; }
+.herb-motion { animation: herb-sway 2.8s ease-in-out infinite alternate; }
+@keyframes chain-swing {
+  from { transform: rotate(-1.9deg); }
+  to { transform: rotate(2.1deg); }
+}
+@keyframes herb-sway {
+  from { transform: translateX(-1.8px); }
+  to { transform: translate(1.8px, -.6px); }
+}
+@keyframes cloth-wind {
+  0%, 100% { transform: translate(0, 0); }
+  26% { transform: translate(5px, -2px) skewX(-.4deg); }
+  58% { transform: translate(-4px, 1px) skewX(.55deg); }
+  78% { transform: translate(2px, -1px); }
+}
+.camp-hotspot { outline: none; }
+.camp-hotspot path {
+  pointer-events: all;
+  cursor: pointer;
+  fill: transparent;
+}
+
+.camp-header {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem 1.2rem;
+  padding: clamp(.75rem, 2vw, 1.85rem);
+  background: linear-gradient(#080609db, #0c090c3d 75%, transparent);
+  pointer-events: none;
+}
+.camp-heading-filter { position: absolute; pointer-events: none; }
+
+.camp-header h1 {
+  margin: 0;
+  color: #e8c49e;
+  font: 900 clamp(1.18rem, 3.3vw, 2.64rem)/1.08 Cinzel, Georgia, serif;
+  letter-spacing: .065em;
+  text-transform: uppercase;
+  filter: url("#camp-heading-wear") drop-shadow(0 1px #4e1a19) drop-shadow(0 2px #1c1112) drop-shadow(0 4px 7px #000e);
+}
+
+@supports (background-clip: text) {
+  .camp-header h1 {
+    background:
+      linear-gradient(112deg, transparent 34%, #ffad7d45 47%, #e8774724 54%, transparent 66%) left center / 220% 100%,
+      linear-gradient(#ffbb998c 3%, #c7543e2e 48%, #f28b5d5c 54%, #b03c2b28 91%),
+      url("../src/title-button-create.png") center / 100% 100% no-repeat;
+    background-blend-mode: screen, screen, normal;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-stroke: .36px #bd6c56;
+    animation: camp-title-light 14s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes camp-title-light {
+  0%, 21% { background-position: left center, center, center; }
+  73%, 100% { background-position: right center, center, center; }
+}
+
+.camp-header nav { display: flex; flex: none; justify-content: flex-end; gap: .38rem; pointer-events: auto; }
+
+.camp-access {
+  position: fixed;
+  z-index: 2;
+  inset: auto 0 0;
+  display: flex;
+  gap: .32rem;
+  padding: .34rem clamp(.4rem, 1.3vw, 1.25rem) max(.34rem, env(safe-area-inset-bottom));
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-top: 1px solid #92725c;
+  background: #170e11 url("../src/title-button-join.png") left center / 25rem 100% repeat-x;
+  box-shadow: inset 0 2px 0 #332123a8, 0 -4px 8px #030203dc, 0 -13px 21px #070406b5, 0 -26px 42px #09060975;
+  scrollbar-width: thin;
+  scrollbar-color: #8d6250 #0f090a;
+}
+
+.camp-access::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("../src/title-button-public.png") right center / 25rem 100% repeat-x;
+  mask-image: linear-gradient(90deg, transparent 32%, #000 72%);
+  pointer-events: none;
+}
+
+.camp-access button {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  flex: 1 0 7.15rem;
+  min-height: 2.35rem;
+  padding: .12rem .2rem;
+  border: 0;
+  background: none;
+}
+
+.camp-access button::before {
+  content: "";
+  display: block;
+  width: 100%;
+  aspect-ratio: var(--sign-ratio);
+  background: url("../src/camp/camp-bg.png") var(--sign-position) / var(--sign-size) no-repeat;
+  clip-path: polygon(3% 0, 97% 0, 100% 13%, 100% 87%, 97% 100%, 3% 100%, 0 87%, 0 13%);
+  transform: translateY(var(--plate-lift, 0));
+  filter: brightness(var(--plate-light, 1)) saturate(var(--plate-saturation, 1));
+  transition: transform .18s cubic-bezier(.2, .75, .3, 1), filter .2s ease-out;
+}
+
+.camp-access button::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 60%, #ffa46178, #a64d2d57 48%, transparent 74%);
+  opacity: var(--plate-glow, 0);
+  transition: opacity .2s ease-out;
+  pointer-events: none;
+}
+
+.camp-access button:is(:hover, :focus-visible) {
+  --plate-lift: -3px;
+  --plate-light: 1.37;
+  --plate-saturation: 1.15;
+  --plate-glow: .85;
+}
+
+.camp-access button:focus-visible { outline-offset: -2px; }
+
+@media (max-width: 435px) {
+  .camp-header { gap: .35rem; }
+  .camp-header nav { gap: .21rem; }
+  .camp-header .game-icon { padding-inline: .22rem; gap: .18rem; }
+  .camp-header .game-icon svg { width: .95rem; height: .95rem; }
+  .camp-header .game-icon, .camp-header .ui-fullscreen[data-fullscreen] { height: 1.92rem; }
+  .camp-header .ui-fullscreen[data-fullscreen] { width: 1.92rem; }
+}
+
+@media (forced-colors: active) {
+  .camp-header h1 { color: CanvasText; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .water-streaks, .water-foam, .cloth-motion, .chain-motion, .herb-motion, .camp-header h1 { animation: none; }
+  .camp-world, .camp-near { transform: none; }
+  .camp-access button::before, .camp-access button::after { transition: none; transform: none; }
+}

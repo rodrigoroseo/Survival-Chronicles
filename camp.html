@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acampamento | Survival Chronicles</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&display=swap">
+  <link rel="stylesheet" href="css/camp.css">
+  <link rel="stylesheet" href="css/ui.css">
+  <script type="module">
+    import "./js/audio-settings.js";
+    import "./js/audio.js";
+    import "./js/ui-frame.js";
+    import "./js/camp-sound.js";
+    import "./js/session.js";
+    import "./js/ui.js";
+    import "./js/audio-options.js";
+    import "./js/camp-weather.js";
+    import "./js/camp-crew.js";
+    import "./js/camp.js";
+  </script>
+</head>
+<body>
+  <svg class="camp-heading-filter" width="0" height="0" aria-hidden="true">
+    <filter id="camp-heading-wear" x="-5%" y="-10%" width="110%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency=".13 .21" numOctaves="2" seed="36" result="grain"/>
+      <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 8 0 0 -2.95" result="wear"/>
+      <feComposite in="SourceGraphic" in2="wear" operator="in" result="worn"/>
+      <feMorphology in="SourceAlpha" operator="erode" radius="1.2" result="interior"/>
+      <feComposite in="SourceGraphic" in2="interior" operator="in" result="solid"/>
+      <feComposite in="worn" in2="solid" operator="over"/>
+    </filter>
+  </svg>
+  <header class="camp-header">
+    <h1>Acampamento</h1>
+    <nav aria-label="Controles do acampamento">
+      <a class="game-icon" id="back-to-title" href="lobby.html" data-back-page="lobby" aria-label="Voltar à sala de espera" title="Voltar à sala de espera" aria-keyshortcuts="ArrowUp Escape" data-game-shortcut="ArrowUp Escape">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M13 4h7v16h-7M15 12H4m0 0 4-4m-4 4 4 4"/></svg>
+        <kbd class="shortcut-hint" aria-hidden="true">↑</kbd>
+      </a>
+      <button class="game-icon" type="button" data-audio-options aria-label="Configurações" title="Configurações" aria-keyshortcuts="P" data-game-shortcut="P">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m10 3-.7 2.5-1.5.9-2.5-.7-1.9 3.2 1.9 1.8v1.7L3.4 14l1.9 3.2 2.5-.7 1.5.9.7 2.6h3.8l.6-2.6 1.5-.9 2.6.7 1.9-3.2-1.9-1.6v-1.7L20.4 9l-1.9-3.3-2.5.7-1.5-.9-.7-2.5z"/><circle cx="12" cy="11.5" r="3.1"/></svg>
+        <kbd class="shortcut-hint" aria-hidden="true">P</kbd>
+      </button>
+      <button class="ui-fullscreen" type="button" data-fullscreen aria-pressed="false" aria-label="Entrar em tela cheia" title="Entrar em tela cheia"><span class="ui-fullscreen-icon" aria-hidden="true"></span></button>
+    </nav>
+  </header>
+
+  <main class="camp-stage">
+    <div class="camp-map">
+      <div class="camp-world">
+        <img class="camp-base" src="src/camp/camp-bg.png" alt="" width="1672" height="941">
+        <svg class="camp-cloth" viewBox="0 0 1672 941" aria-hidden="true">
+          <defs>
+            <clipPath id="operations-banner">
+              <path d="M439 199 531 215 530 358 519 373 504 366 495 380 482 357 469 368 450 340Z"/>
+            </clipPath>
+            <clipPath id="infirmary-banner">
+              <path d="M119 619 196 631 185 743 171 754 149 743 133 725 123 691Z"/>
+            </clipPath>
+            <clipPath id="barracks-banner">
+              <path d="M838 638 917 647 920 717 910 734 889 729 876 739 849 720Z"/>
+            </clipPath>
+            <clipPath id="arsenal-banner">
+              <path d="M349 426 432 430 432 496 422 503 410 494 397 504 373 499 360 488Z"/>
+            </clipPath>
+            <clipPath id="stair-tarp">
+              <path d="M683 399 741 421 798 402 795 456 781 467 762 467 737 473 711 463 690 441Z"/>
+            </clipPath>
+            <clipPath id="research-banner">
+              <path d="M926 486 993 498 995 544 983 550 944 550 932 545Z"/>
+            </clipPath>
+            <clipPath id="workshop-chain">
+              <path d="M1471 452H1501V538H1471Z"/>
+            </clipPath>
+            <clipPath id="infirmary-awning">
+              <path d="M5 599 49 578 105 617 109 629 66 612 45 604 10 624Z M204 609 245 618 286 624 307 624 313 639 298 641 274 634 248 638 222 630 207 625Z"/>
+            </clipPath>
+            <clipPath id="barracks-awning">
+              <path d="M584 631 651 584 671 593 659 615 647 624 641 659 624 662 627 631 599 650 587 656Z M925 620 986 632 1000 649 978 653 962 647 948 656 929 648Z"/>
+            </clipPath>
+            <clipPath id="greenhouse-herbs">
+              <path d="M377 682 420 670 420 717 377 723Z M437 687 481 667 487 716 437 717Z M495 684 545 672V717H495Z"/>
+            </clipPath>
+          </defs>
+          <g clip-path="url(#operations-banner)"><image class="cloth-motion" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+          <g clip-path="url(#infirmary-banner)"><image class="cloth-motion cloth-fast" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+          <g clip-path="url(#barracks-banner)"><image class="cloth-motion cloth-offset" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+          <g clip-path="url(#arsenal-banner)"><image class="cloth-motion cloth-fast" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+          <g clip-path="url(#stair-tarp)"><image class="cloth-motion cloth-offset" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+          <g clip-path="url(#research-banner)"><image class="cloth-motion" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+          <g clip-path="url(#workshop-chain)"><image class="chain-motion" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+          <g clip-path="url(#infirmary-awning)"><image class="cloth-motion cloth-offset" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+          <g clip-path="url(#barracks-awning)"><image class="cloth-motion cloth-fast" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+          <g clip-path="url(#greenhouse-herbs)"><image class="herb-motion" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+        </svg>
+        <svg class="camp-waterfall" viewBox="0 0 1672 941" aria-hidden="true">
+          <defs>
+            <clipPath id="falls">
+              <path d="M1187 216 Q1211 195 1267 186 L1245 220 1235 255 1224 327 1175 333 1180 278Z"/>
+            </clipPath>
+            <pattern id="falling-water" width="13" height="48" patternUnits="userSpaceOnUse">
+              <path d="M2 0v27m5-10v21m4-9v18M9 4v13" fill="none" stroke="#b9c4d6" stroke-opacity=".43" stroke-width="1.2" />
+            </pattern>
+            <pattern id="whitewater" width="21" height="36" patternUnits="userSpaceOnUse">
+              <path d="M2 4v11m8 12v8m9-20v11" fill="none" stroke="#e1e8f4" stroke-opacity=".62" stroke-width="2" />
+            </pattern>
+          </defs>
+          <g clip-path="url(#falls)">
+            <rect class="water-streaks" x="1174" y="137" width="96" height="197" fill="url(#falling-water)"/>
+            <rect class="water-foam" x="1178" y="145" width="90" height="190" fill="url(#whitewater)"/>
+          </g>
+        </svg>
+        <canvas class="camp-midground" id="camp-midground" aria-hidden="true"></canvas>
+        <svg class="camp-occlusion" viewBox="0 0 1672 941" aria-hidden="true">
+          <defs>
+            <clipPath id="foreground-silhouettes">
+              <path d="M0 882 36 847 128 815 184 821 202 807 274 810 283 791 303 791 306 801 423 786 442 792 443 805 492 812 506 821 498 862 539 852 565 850 608 882 675 897 725 879 753 899 769 941H0Z"/>
+              <path d="M1114 941 1128 892 1170 855 1204 833 1213 787 1220 777 1234 779 1236 791 1360 770 1377 753 1402 743 1465 735 1491 731 1518 691 1531 680 1553 680 1571 653 1582 634 1617 616 1672 579V941Z"/>
+              <path d="M0 0H373L334 26 283 57 250 67 237 94 192 116 178 149 151 166 129 200 104 252 79 266 58 313 28 377 0 408Z"/>
+              <path d="M161 521 339 531 339 537 161 527Z M194 504 201 504 201 529 195 529Z M264 503 271 503 268 533 262 533Z"/>
+            </clipPath>
+            <clipPath id="workbench-occlusion">
+              <path d="M235 724 248 724 265 728 293 728 324 726 332 729 331 737 303 742 267 740 237 733Z M241 735 245 736 245 770 240 771Z"/>
+              <path d="M1004 466 1054 468 1079 468 1119 469 1151 469 1169 471 1169 475 1148 473 1118 473 1078 472 1054 471 1004 470Z
+                M1012 481 1053 482 1088 484 1124 484 1166 487 1167 491 1124 488 1088 487 1053 486 1012 485Z
+                M1009 496 1054 497 1092 497 1128 498 1170 500 1170 503 1128 501 1092 500 1054 500 1009 498Z
+                M1049 467 1054 466 1055 498 1050 500Z M1084 472 1088 471 1088 498 1084 499Z M1114 468 1120 467 1119 502 1114 500Z M1166 470 1170 470 1170 503 1166 501Z"/>
+              <path d="M1421 559 1437 559 1440 550 1445 546 1451 544 1456 544 1461 539 1467 540 1472 539 1478 541 1485 539 1493 541 1499 538 1506 540 1513 545 1515 552 1519 557 1521 561 1518 564 1520 568 1517 573 1421 572Z M1427 570 1437 571 1436 600 1427 600Z M1485 570 1496 570 1495 578 1503 586 1503 600 1483 601 1481 592Z"/>
+            </clipPath>
+            <clipPath id="gate-banner">
+              <path d="M1569 613 1672 573V833L1652 816 1631 831 1614 815 1585 831 1579 761Z"/>
+            </clipPath>
+          </defs>
+          <image href="src/camp/camp-bg.png" width="1672" height="941" clip-path="url(#foreground-silhouettes)"/>
+          <image href="src/camp/camp-bg.png" width="1672" height="941" clip-path="url(#workbench-occlusion)"/>
+          <g clip-path="url(#gate-banner)"><image class="cloth-motion cloth-offset" href="src/camp/camp-bg.png" width="1672" height="941"/></g>
+        </svg>
+
+        <svg class="camp-hotspots" viewBox="0 0 1672 941" role="group" aria-label="Construções do acampamento">
+          <a class="camp-hotspot" href="#arsenal" data-building="arsenal" aria-label="Arsenal" aria-haspopup="dialog">
+            <path d="M17 459 83 386 152 352 160 324 339 326 339 370 447 408 433 523 36 532Z"/>
+          </a>
+          <a class="camp-hotspot" href="#operacoes" data-building="operacoes" aria-label="Sala de Operações" aria-haspopup="dialog">
+            <path d="M465 377 565 274 607 229 797 228 799 265 937 300 920 400 689 394 661 489 540 508 533 405Z"/>
+          </a>
+          <a class="camp-hotspot" href="#pesquisa" data-building="pesquisa" aria-label="Centro de Pesquisa" aria-haspopup="dialog">
+            <path d="M798 438 957 362 970 328 1001 296 1044 297 1068 318 1077 334 1246 330 1243 377 1221 383 1259 414 1227 509 811 503Z"/>
+          </a>
+          <a class="camp-hotspot" href="#radio" data-building="radio" aria-label="Torre e Sala de Rádio" aria-haspopup="dialog">
+            <path d="M1317 384 1345 290 1370 236 1371 189 1351 180 1358 126 1387 109 1385 66 1402 22 1415 21 1460 102 1466 173 1668 175 1668 222 1474 225 1475 277 1528 271 1602 305 1597 380Z"/>
+          </a>
+          <a class="camp-hotspot" href="#oficina" data-building="oficina" aria-label="Oficina" aria-haspopup="dialog">
+            <path d="M1240 459 1337 411 1385 382 1565 381 1568 401 1635 385 1670 424 1667 568 1534 612 1450 618 1301 554 1264 544Z"/>
+          </a>
+          <a class="camp-hotspot" href="#enfermaria" data-building="enfermaria" aria-label="Enfermaria e Laboratório" aria-haspopup="dialog">
+            <path d="M1 601 67 547 176 553 194 548 386 554 382 600 353 624 357 774 185 783 166 747 21 733Z"/>
+          </a>
+          <a class="camp-hotspot" href="#canteiro" data-building="canteiro" aria-label="Canteiro Medicinal" aria-haspopup="dialog">
+            <path d="M358 635 409 591 490 585 557 634 558 716 574 727 573 770 376 775Z"/>
+          </a>
+          <a class="camp-hotspot" href="#alojamento" data-building="alojamento" aria-label="Alojamento" aria-haspopup="dialog">
+            <path d="M567 644 648 578 704 586 711 557 907 560 908 602 994 634 1004 767 618 778 580 772Z"/>
+          </a>
+          <a class="camp-hotspot" href="#deposito" data-building="deposito" aria-label="Depósito" aria-haspopup="dialog">
+            <path d="M1002 607 1090 576 1099 551 1274 548 1278 568 1311 568 1448 626 1400 711 1353 751 1339 780 1024 782Z"/>
+          </a>
+        </svg>
+      </div>
+      <canvas class="camp-near" id="camp-near" aria-hidden="true"></canvas>
+    </div>
+  </main>
+
+  <nav class="camp-access" id="camp-access" aria-label="Acesso rápido às construções"></nav>
+
+  <dialog class="game-dialog" data-game-frame id="camp-details" aria-labelledby="camp-building-title" aria-describedby="camp-building-description">
+    <form method="dialog" class="game-panel">
+      <header class="game-dialog-header"><h2 id="camp-building-title"></h2></header>
+      <p id="camp-building-description" class="game-dialog-copy"></p>
+      <div class="game-dialog-actions"><button type="submit" autofocus>Voltar ao acampamento</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
