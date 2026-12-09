@@ -11,6 +11,8 @@ import { inventoryCatalog, startingKits } from "../shared/starting-kit.js";
 import { itemSprite } from "./item-sprites.js";
 
 export const knifeAction = { duration: .64, cue: .235 };
+export const grenadeThrow = { duration: .49, cue: .18 };
+export const reloadAction = { duration: 1.1 };
 
 export const characters = [
   { id: "dante", name: "Dante Ribeiro", role: "Armeiro", image: dante },
@@ -74,8 +76,11 @@ function gait(phase, [center, ground], stride, lift, duty) {
 }
 
 function poseFor(player) {
-  if (player.attack?.kind === "knife" || player.attack?.kind === "heal"
-    || player.attack?.kind === "throw" || player.preparingGrenade) return "walk";
+  if (player.attack?.kind === "knife" || player.attack?.kind === "heal") return "walk";
+  if (player.attack?.kind === "throw") {
+    if (player.attack.crouched) return "crouch";
+    return player.attack.travel ? "walk" : "idle";
+  }
   if (player.turn?.kind === "skid") return player.turn.motion === player.facing ? "run" : "walk";
   if (player.crouched) return "crouch";
   if (player.attack?.kind === "fire" && player.attack.age < .11) return "fire";
@@ -160,35 +165,82 @@ function equippedItemPose(joints, rest, player) {
     poseLimb(joints, rest, [4, 5, 6], [x + (nx + 13 - x) * t, y + (ny + 9 - y) * t], -1);
     return action.age < action.cue ? action.item.type : null;
   }
-  if (action?.kind === "throw") {
-    const swing = Math.min(1, action.age / action.cue);
-    const reach = swing * swing * (3 - 2 * swing);
-    const recover = clamp((action.age - action.cue) / (action.duration - action.cue), 0, 1);
-    const x = -17 + 61 * reach - 19 * recover;
-    const y = -17 - 9 * reach + 71 * recover;
-    poseLimb(joints, rest, [4, 5, 6], [sx + x, sy + y], x < 0 ? 1 : -1);
-    return action.age < action.cue ? action.type : null;
+  return null;
+}
+
+function ease(time) {
+  const t = clamp(time, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function poseArm(joints, rest, [shoulder, elbow, hand], x, y, weight) {
+  const original = [joints[elbow], joints[hand]];
+  poseLimb(joints, rest, [shoulder, elbow, hand], [x, y], -1);
+  for (const [i, joint] of [elbow, hand].entries()) {
+    joints[joint] = original[i].map((v, axis) => v + (joints[joint][axis] - v) * weight);
   }
-  if (player.preparingGrenade) {
-    poseLimb(joints, rest, [4, 5, 6], [sx - 17, sy - 17], 1);
+}
+
+function grenadePose(joints, rest, player, time) {
+  const action = player.attack?.kind === "throw" ? player.attack : null;
+  const [x, y] = joints[4];
+  if (!action) {
+    const lift = ease((time - player.grenadeRaisedAt) / .16);
+    poseArm(joints, rest, [4, 5, 6], x + 9, y - 19, lift);
     return player.preparingGrenade;
   }
-  return null;
+  const swing = ease(action.age / action.cue);
+  const recoil = ease((action.age - action.cue) / (action.duration - action.cue));
+  const lift = ease((action.raisedFor + action.age) / .16);
+  poseArm(joints, rest, [4, 5, 6], x + 9 + 38 * swing - 21 * recoil,
+    y - 19 + 9 * swing + 28 * recoil, lift * (1 - recoil));
+  return action.age < action.cue ? action.type : null;
+}
+
+function reloadPose(joints, rest, action) {
+  const t = action.age;
+  const lift = ease(t / .21) * ease((action.duration - t) / .16);
+  const rack = ease((t - .69) / .13) * ease((.99 - t) / .12);
+  const [x, y] = joints[4];
+  poseArm(joints, rest, [4, 5, 6], x + 29 - 6 * rack, y + 22 - 14 * rack, lift);
+  const [handX, handY] = joints[6];
+  const lower = ease((t - .25) / .18) * ease((.68 - t) / .19);
+  const feedWeight = ease((t - .10) / .15) * ease((action.duration - t) / .15);
+  poseArm(joints, rest, [7, 8, 9], handX - lower * 8 + rack * 17,
+    handY + 6 + lower * 21 - rack * 12, feedWeight);
+  return { x: handX + 2, y: handY - 3, angle: .46 - lift * .24 - rack * .40,
+    magazine: t >= .26 && t < .68 && lower > .08, support: joints[9] };
 }
 
 function rig(player, time, reduced) {
   const pose = poseFor(player);
-  const { joints: rest, parts, weapon, supportArm } = poses[player.character][pose];
+  const { joints: base, parts, weapon, supportArm } = poses[player.character][pose];
+  const hasGrenade = player.attack?.kind === "throw" || player.preparingGrenade;
+  const reloading = player.attack?.kind === "reload";
+  const handAction = hasGrenade || reloading;
+  const alternate = handAction && pose === "crouch" ? poses[player.character].idle : null;
+  const rest = base.map(point => [...point]);
+  if (alternate) {
+    for (const [shoulder, elbow, hand] of [[4, 5, 6], [7, 8, 9]]) {
+      for (const joint of [elbow, hand]) {
+        rest[joint] = base[shoulder].map((v, axis) =>
+          v + alternate.joints[joint][axis] - alternate.joints[shoulder][axis]);
+      }
+    }
+  }
   const joints = rest.map(point => [...point]);
   const center = restsFootCenter(rest, pose);
   const phase = player.gait;
-  const travelSide = player.direction && player.direction !== player.facing ? -1 : 1;
+  const stoppingToThrow = player.attack?.kind === "throw" && player.attack.travel;
+  const direction = stoppingToThrow ? Math.sign(stoppingToThrow) : player.direction;
+  const travelSide = direction && direction !== player.facing ? -1 : 1;
+  const plantedBlend = stoppingToThrow ? ease(player.attack.age / .16) : 0;
   const step = phase * tau;
   const knife = player.attack?.kind === "knife" ? player.attack : null;
   const shot = player.attack?.kind === "fire" ? player.attack : null;
   const recoil = shot ? Math.max(0, 1 - shot.age / .19) ** 2 : 0;
   const sidearm = player.character !== "marcos";
-  const raised = pose === "aim" || pose === "fire" || pose === "crouch";
+  const raised = !handAction && (pose === "aim" || pose === "fire" || pose === "crouch");
   const heading = player.aiming ? player.weaponHeading : shot?.heading;
   const aiming = raised && heading !== undefined ? localAimTilt(heading, player.facing) : 0;
   const breath = reduced ? 0 : Math.sin(time * 3.1) * 1.05;
@@ -198,11 +250,12 @@ function rig(player, time, reduced) {
     blade = knifePose(joints, rest, knife.age);
   } else if (!reduced && player.grounded && (pose === "walk" || pose === "run")) {
     const run = pose === "run";
-    const weight = clamp(Math.abs(player.speed) / (run ? 224 : 92), .16, 1);
+    const weight = clamp(Math.abs(stoppingToThrow || player.speed) / (run ? 224 : 92), .16, 1);
     const stride = (run ? 84 : player.running ? 71 : 62) * travelSide * weight;
     const lift = (run ? 18 : player.running ? 13 : 9) * weight;
     const duty = run ? .53 : .63;
     const feet = [gait(phase + .5, [center + 1, sole], stride, lift, duty), gait(phase, [center - 1, sole], stride, lift, duty)];
+    for (const foot of feet) foot[1] += (sole - foot[1]) * plantedBlend;
     const bounce = (run ? 3.8 : 2.4) - Math.cos(step * 2) * (run ? 1.6 : .9) * weight;
     let dip = bounce;
     for (const [i, [hip, knee, foot]] of legs.entries()) {
@@ -235,7 +288,8 @@ function rig(player, time, reduced) {
   }
   const turn = player.turn ?? player.bodyTurn;
   if (turn && !knife) braceTurn(joints, rest, turn, player.facing, center, raised, reduced);
-  const heldItem = equippedItemPose(joints, rest, player);
+  const heldItem = hasGrenade ? grenadePose(joints, rest, player, time) : equippedItemPose(joints, rest, player);
+  const reload = reloading ? reloadPose(joints, rest, player.attack) : null;
 
   let weaponPivot = null;
   if (raised) {
@@ -254,9 +308,9 @@ function rig(player, time, reduced) {
   const pitch = player.headPitch ?? 0;
   joints[0] = rotate(joints[0], joints[1], pitch);
 
-  const intact = reduced && !knife && !turn && !heldItem && player.attack?.kind !== "throw"
+  const intact = reduced && !knife && !turn && !heldItem && !handAction
     && player.attack?.kind !== "heal" && Math.abs(pitch) < .013 && Math.abs(aiming) < .013 && recoil === 0;
-  return { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming };
+  return { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming, alternate, reload };
 }
 
 function restsFootCenter(rest, pose) {
@@ -291,6 +345,30 @@ function paintBlade(ctx, blade, gear, reduced) {
   ctx.restore();
 }
 
+function paintReload(ctx, reload, gun, suppressed) {
+  if (reload.magazine) {
+    const [x, y] = reload.support;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-.32);
+    ctx.fillStyle = "#202122";
+    ctx.strokeStyle = "#8d8580";
+    ctx.lineWidth = .8;
+    ctx.fillRect(-3, -7, 5, 11);
+    ctx.strokeRect(-3, -7, 5, 11);
+    ctx.fillStyle = "#b2976f";
+    ctx.fillRect(-2, -8, 3, 2);
+    ctx.restore();
+  }
+  const scale = (suppressed ? 46 : 33) / gun.width;
+  ctx.save();
+  ctx.translate(reload.x, reload.y);
+  ctx.rotate(reload.angle);
+  ctx.scale(-scale, scale);
+  ctx.drawImage(gun, -gun.width * .77, -gun.height * .55);
+  ctx.restore();
+}
+
 function paintSkid(ctx, x, y, turn) {
   const progress = turn.age / turn.duration;
   const strength = Math.sin(Math.PI * progress) * (1 - progress * .42);
@@ -313,7 +391,7 @@ function paintSkid(ctx, x, y, turn) {
 export async function createLevelPlayer(loadImage) {
   const [melee, wearables, sheets] = await Promise.all([
     Promise.all(Object.entries(meleeArt).map(async ([id, gear]) => [id, { ...gear, image: await loadImage(gear.src) }])),
-    Promise.all(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot)
+    Promise.all(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot || inventoryCatalog[id].firearm)
       .map(async id => [id, await loadImage(itemSprite(id))])),
     Promise.all(characters.map(async ({ id, image }) => [id, await loadImage(image)])),
   ]);
@@ -342,6 +420,16 @@ export async function createLevelPlayer(loadImage) {
     return {
       x: player.x + ((crownX * .57 + neckX * .43 - center) * bodyScale + 3) * player.facing,
       y: player.y + (crownY * .57 + neckY * .43 - sole) * bodyScale,
+    };
+  }
+
+  function grenadeRelease(player, facing) {
+    const travel = Math.abs(player.speed) > 8 ? player.speed : 0;
+    const action = { ...grenadeThrow, kind: "throw", age: grenadeThrow.cue, raisedFor: .16, crouched: player.crouched, travel };
+    const { joints, center } = rig({ ...player, attack: action, facing, turn: null, bodyTurn: null }, 0, false);
+    return {
+      x: player.x + (joints[6][0] - center) * facing * bodyScale,
+      y: player.y + (joints[6][1] - sole - 6) * bodyScale,
     };
   }
 
@@ -376,7 +464,8 @@ export async function createLevelPlayer(loadImage) {
     ctx.fillRect(-spread, -spread, spread * 2, spread * 2);
     ctx.restore();
 
-    const { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming } = rig(player, frame.time, frame.reduceMotion);
+    const { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming, alternate, reload }
+      = rig(player, frame.time, frame.reduceMotion);
     const atlas = atlases[player.character];
     paint.setTransform(1, 0, 0, 1, 0, 0);
     paint.clearRect(0, 0, buffer.width, buffer.height);
@@ -386,7 +475,7 @@ export async function createLevelPlayer(loadImage) {
     else for (const part of layers) {
       // The support hand follows the weapon, while the nearer arm can pass in front of the face.
       const overlay = part === 0 ? supportArm : part === 2 ? weapon : null;
-      if (overlay) {
+      if (overlay && weaponPivot) {
         paint.save();
         paint.translate(...weaponPivot);
         paint.rotate(aiming);
@@ -397,6 +486,10 @@ export async function createLevelPlayer(loadImage) {
       if (blade && part === 3) {
         paintBlade(paint, blade, equippedMelee[startingKits[player.character].melee], frame.reduceMotion);
       }
+      if (reload && part === 3) {
+        const type = player.survival.weapon;
+        paintReload(paint, reload, items[type], type === "usp-s");
+      }
       if (heldItem && part === 3) {
         const image = items[heldItem];
         const [x, y] = joints[6];
@@ -404,13 +497,15 @@ export async function createLevelPlayer(loadImage) {
         paint.drawImage(image, x - image.width * size / 2, y - image.height * size * .81,
           image.width * size, image.height * size);
       }
-      const tile = parts[part + 1];
+      const source = alternate && part >= 2 && part <= 5 ? alternate : null;
+      const tile = (source?.parts ?? parts)[part + 1];
       if (!tile) continue;
       const [from, to] = bones[part];
       paint.save();
       paint.translate(...joints[from]);
       paint.rotate(boneAngle(joints, from, to) - boneAngle(rest, from, to));
-      paint.translate(-rest[from][0], -rest[from][1]);
+      const [originX, originY] = (source?.joints ?? rest)[from];
+      paint.translate(-originX, -originY);
       putTile(paint, atlas, tile);
       paint.restore();
     }
@@ -436,5 +531,5 @@ export async function createLevelPlayer(loadImage) {
     ctx.restore();
   }
 
-  return { draw, muzzle, eyes, itemImage: type => items[type] };
+  return { draw, muzzle, eyes, grenadeRelease, itemImage: type => items[type] };
 }

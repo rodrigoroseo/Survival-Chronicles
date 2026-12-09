@@ -13,7 +13,7 @@ import { soften } from "./level-aim.js";
 const settings = window.SCAudioSettings;
 const loops = [
   { audio: document.getElementById("level-rain"), track: rainTrack, channel: "effects", gain: .12 },
-  { audio: document.getElementById("level-music"), track: musicTrack, channel: "music", gain: .15 },
+  { audio: document.getElementById("level-music"), track: musicTrack, channel: "music", gain: .23 },
 ];
 for (const { audio, track } of loops) audio.src = track;
 
@@ -23,6 +23,7 @@ const cues = {
   soft: { track: softTrack, start: 4.102, end: 4.33, gain: .27 },
   heavy: { track: heavyTrack, start: .551, end: .785, gain: .38 },
   aim: { track: aimTrack, start: .801, end: .985, gain: .34 },
+  reload: { track: aimTrack, start: .801, end: .985, gain: .37 },
 };
 const AudioContextType = window.AudioContext || window.webkitAudioContext;
 const OfflineContextType = window.OfflineAudioContext || window.webkitOfflineAudioContext;
@@ -49,6 +50,7 @@ let breath = breathing[0];
 let context;
 let effectsBus;
 let suspended = false;
+let indoors = false;
 
 function unlock() {
   if (!context && AudioContextType) {
@@ -62,12 +64,17 @@ function unlock() {
 
 function reconcile() {
   for (const { audio, channel, gain } of loops) {
-    audio.volume = gain * settings.gain(channel);
+    audio.volume = gain * settings.gain(channel) * (indoors && channel === "effects" ? .28 : 1);
     if (suspended || document.hidden || !audio.volume) audio.pause();
     else if (audio.paused) audio.play().catch(() => {});
   }
   if (effectsBus) effectsBus.gain.value = suspended || document.hidden ? 0 : settings.gain("effects");
   reconcileBreathing();
+}
+
+export function setLevelIndoors(active) {
+  indoors = active;
+  reconcile();
 }
 
 function reconcileBreathing() {

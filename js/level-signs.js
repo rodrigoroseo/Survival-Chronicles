@@ -14,7 +14,7 @@ const entranceSigns = [
     instructions: [
       { keys: ["E"], text: "Toque: trocar erva", hint: "Segure: curar" },
       { keys: ["Q"], text: "Toque: trocar granada", hint: "Segure: preparar" },
-      { mouse: "right", text: "Com Q: arremessar", hint: "Solte Q para cancelar" },
+      { mouse: "left", text: "Com Q: arremessar", hint: "Solte Q para cancelar" },
     ],
   },
   {
@@ -24,6 +24,10 @@ const entranceSigns = [
       { mouse: "left", text: "Atirar / Golpear" },
       { keys: ["R"], text: "Recarregar" },
     ],
+  },
+  {
+    x: 1509, y: 558, width: 134, material: "metal", tilt: -.025,
+    instructions: [{ keys: ["E"], text: "Entrar em interiores", hint: "Aproxime-se da porta" }],
   },
 ];
 

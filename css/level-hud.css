@@ -50,7 +50,7 @@
   display: grid;
   grid-template-columns: clamp(4.65rem, 8vw, 6.1rem) minmax(0, 1fr);
   align-items: end;
-  width: clamp(18rem, 32vw, 25rem);
+  width: min(clamp(18rem, 32vw, 25rem), calc(100vw - 2 * var(--level-edge)));
 }
 
 .hud-portrait {

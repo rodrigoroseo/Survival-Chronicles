@@ -1,0 +1,115 @@
+.level-door-prompt, .level-lock {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  top: 0;
+  color: #e7ceae;
+}
+
+.level-door-prompt[hidden], .level-lock[hidden] { display: none; }
+.level-door-prompt {
+  display: flex;
+  gap: .48rem;
+  align-items: center;
+  padding: .29rem .52rem;
+  border: 1px solid #ab8761;
+  background: linear-gradient(115deg, #2a211a, #151216);
+  box-shadow: 0 0 1rem #d8894433, 0 3px 12px #050407;
+  font: 700 .73rem Georgia, serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.level-door-prompt:hover { border-color: #f6ca87; color: #ffe6c2; }
+.level-door-prompt kbd, .level-lock kbd {
+  display: inline-block;
+  padding: .08rem .25rem;
+  border: 1px solid #a58863;
+  color: #ffe0b1;
+  font: 700 .66rem system-ui, sans-serif;
+}
+
+.level-lock {
+  box-sizing: border-box;
+  width: min(14rem, calc(100vw - 1rem));
+  padding: .7rem .9rem .65rem;
+  border: 1px solid #8d7154;
+  background:
+    radial-gradient(ellipse at 48% 47%, #5b3b263e, transparent 67%),
+    linear-gradient(143deg, #29201dba, #131115ef 60%),
+    url("../src/title-button-join.png") 52% 48% / cover;
+  box-shadow: inset 0 0 0 3px #0e0c10cf, 0 .8rem 1.8rem #07040ae6;
+  animation: lock-arrive .24s ease-out both;
+}
+.level-lock::before {
+  position: absolute;
+  inset: 3px;
+  border: 1px solid #a9875b4a;
+  pointer-events: none;
+  content: "";
+}
+.level-lock::after {
+  position: absolute;
+  inset: 5px;
+  background:
+    radial-gradient(circle, #a7845d 0 1px, #34261c 1px 2px, transparent 2px) left top / 7px 7px no-repeat,
+    radial-gradient(circle, #a7845d 0 1px, #34261c 1px 2px, transparent 2px) right bottom / 7px 7px no-repeat;
+  pointer-events: none;
+  content: "";
+}
+.level-lock header, .level-lock footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.level-lock h2 { margin: 0; font-size: 1rem; letter-spacing: .04em; font-weight: 500; }
+#level-lock-pins {
+  display: flex;
+  gap: .34rem;
+}
+#level-lock-pins i {
+  width: .32rem;
+  height: .32rem;
+  transform: rotate(45deg);
+  border: 1px solid #866c55;
+  background: #171216;
+}
+#level-lock-pins i.is-set {
+  background: #f6bf73;
+  box-shadow: 0 0 .44rem #f1ad5a9c;
+}
+.lock-mechanism {
+  position: relative;
+  width: 100%;
+  max-height: 25dvh;
+  margin: .28rem 0;
+  background: radial-gradient(ellipse closest-side, #09070bd9, transparent);
+}
+.lock-mechanism svg { display: block; width: 100%; height: min(7.2rem, 25dvh); overflow: visible; }
+.lock-face { fill: #29201b69; stroke: #89674966; stroke-dasharray: .65 3.4; stroke-width: 4; }
+.lock-cylinder { fill: #2c211c; stroke: #a8846277; stroke-width: 1; }
+.lock-track { fill: none; stroke: #94725062; stroke-width: 5; }
+.lock-window { fill: none; stroke: #dda35d; stroke-width: 6; filter: drop-shadow(0 0 3px #e6a45896); }
+.lock-needle { transform: rotate(var(--lock-angle, 0deg)); transform-origin: 80px 73px; }
+.lock-needle path { stroke: #f5e1c8; stroke-width: 2.2; stroke-linecap: round; }
+.lock-needle circle { fill: #e2c198; }
+.lock-notch { fill: none; stroke: #a88462; stroke-width: 1; }
+.lock-keyway { fill: #0a080b; stroke: #a77d54; stroke-width: 1; }
+.level-lock.is-missed { border-color: #bf5d44; }
+.level-lock.is-missed .lock-needle path { stroke: #ff8b72; }
+.level-lock.is-open .lock-window { stroke: #a7c68c; filter: drop-shadow(0 0 3px #a7c68896); }
+#level-lock-status { display: grid; align-content: center; min-height: 2.25em; margin: .15rem 0 .45rem; font: .73rem/1.13 system-ui, sans-serif; }
+.level-lock footer button {
+  padding: .19rem .27rem;
+  border: 1px solid transparent;
+  background: #08070a47;
+  color: #cdb397;
+  font: .72rem system-ui, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.level-lock footer button:hover:not(:disabled), .level-lock footer button:focus-visible { border-color: #c29a6d; color: #fff0d8; }
+.level-lock footer button:disabled { opacity: .5; cursor: default; }
+
+@keyframes lock-arrive {
+  from { opacity: 0; filter: brightness(1.38); }
+  to { opacity: 1; filter: brightness(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .level-lock { animation: none; }
+}

@@ -1,0 +1,171 @@
+.level-mission {
+  box-sizing: border-box;
+  width: min(100%, 17rem);
+  margin-top: .85rem;
+  padding: .56rem .65rem .15rem .25rem;
+  background:
+    linear-gradient(90deg, transparent 6%, #986d4b6b 53%, #c29c76c9) top right / 100% 1px no-repeat,
+    linear-gradient(#c29c76c9, #9a644a33 73%, transparent) top right / 1px 100% no-repeat;
+  text-align: right;
+  text-shadow: 0 1px 2px #090708, 0 2px 6px #080507, 0 0 10px #080507;
+  pointer-events: none;
+}
+
+.level-mission h2 {
+  position: relative;
+  margin: 0 0 .25rem;
+  color: #f1d7b5;
+  font-size: clamp(.85rem, 1.45vw, 1.13rem);
+  line-height: 1.12;
+  font-weight: 500;
+}
+
+.level-mission h2::after {
+  position: absolute;
+  top: -.72rem;
+  right: -.77rem;
+  width: .27rem;
+  height: .27rem;
+  transform: rotate(45deg);
+  background: #d1a176;
+  box-shadow: 0 0 .35rem #d5986670;
+  content: "";
+}
+
+.level-mission p {
+  margin: 0;
+  color: #ddc7b0;
+  font: .79rem/1.32 Georgia, serif;
+  text-wrap: pretty;
+}
+
+.level-mission .mission-objective {
+  display: flex;
+  justify-content: flex-end;
+  gap: .47rem;
+  margin-top: .44rem;
+  color: #f2d2a4;
+  font: 600 .73rem/1.25 system-ui, sans-serif;
+}
+
+.mission-objective::after {
+  display: block;
+  flex: 0 0 auto;
+  width: .3rem;
+  height: .3rem;
+  margin-top: .34em;
+  transform: rotate(45deg);
+  border: 1px solid currentColor;
+  content: "";
+}
+
+[data-mission-complete] .mission-objective { color: #bac69a; }
+[data-mission-complete] .mission-objective::after { background: currentColor; }
+
+dialog.game-dialog.level-shortcuts { width: min(46rem, calc(100vw - 1.5rem)); }
+.level-shortcuts .game-panel { padding-block: clamp(.9rem, 3dvh, 1.65rem); }
+
+.level-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: .45rem 1.5rem;
+  margin-top: .4rem;
+}
+
+.level-shortcuts-grid h3 {
+  margin: .6rem 0 .22rem;
+  color: #ead1ad;
+  font: 500 .91rem/1.2 Cinzel, Georgia, serif;
+}
+
+.level-shortcuts-grid dl { margin: 0; }
+.level-shortcuts-grid dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 33%) 1fr;
+  align-items: start;
+  gap: .42rem;
+  padding: .32rem 0;
+  border-top: 1px solid #98775636;
+  font: .77rem/1.27 system-ui, sans-serif;
+}
+.level-shortcuts-grid dt { color: #f1d4ac; font-size: .71rem; }
+.level-shortcuts-grid dd { margin: 0; color: #ded1c0; }
+.level-shortcuts-grid kbd {
+  display: inline-block;
+  min-width: .85rem;
+  padding: .02rem .19rem;
+  border: 1px solid #8e6950;
+  border-radius: 2px;
+  background: linear-gradient(#4c3528b8, #1c1416);
+  box-shadow: 0 1px 0 #080608;
+  font: 600 .64rem/1.15 system-ui, sans-serif;
+  text-align: center;
+}
+
+dialog.game-dialog.level-journal { width: min(35rem, calc(100vw - 1.5rem)); }
+.journal-cover {
+  position: relative;
+  display: grid;
+  gap: .95rem;
+  padding-left: clamp(1.75rem, 6vw, 2.5rem);
+  border-radius: .28rem .5rem .5rem .28rem;
+  clip-path: none;
+  background:
+    linear-gradient(90deg, #120b0e 0, #33221f .55rem, #75503d .8rem, #25181a 1.17rem, transparent 1.8rem),
+    radial-gradient(ellipse at 85% 0, #b77e4f28, transparent 66%),
+    linear-gradient(135deg, #331e1b98, #170f12e3),
+    url("../src/title-button-join.png") center / 28rem 12rem repeat;
+  border: 1px solid #876449;
+  box-shadow: inset 0 0 0 4px #140e11c9, inset 0 0 0 5px #89634a5e, inset 0 -9px 15px #080608cf;
+}
+
+.journal-cover::before {
+  position: absolute;
+  inset: .59rem auto .59rem .62rem;
+  width: 1px;
+  background: repeating-linear-gradient(#caa7759e 0 2px, transparent 2px 6px);
+  pointer-events: none;
+  content: "";
+}
+
+.journal-page {
+  position: relative;
+  padding: clamp(.85rem, 4vw, 1.65rem);
+  padding-bottom: clamp(1.5rem, 5vw, 2.3rem);
+  color: #392b23;
+  border: 1px solid #927659;
+  border-radius: 2px 3px 4px 2px;
+  background:
+    radial-gradient(ellipse at 100% 98%, #815a3165, transparent 55%),
+    radial-gradient(ellipse at 53% 35%, #efe1c1, #c2a57c 87%),
+    #d3bb92;
+  box-shadow: inset .35rem 0 .62rem #5b321b50, 2px 3px 0 #ad8e68, 3px 5px 0 #6d4c34, 4px 8px 10px #0d0509cc;
+}
+
+.journal-record {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .2rem .75rem;
+  padding-bottom: .45rem;
+  border-bottom: 1px solid #80644766;
+  color: #5d3d2c;
+  font: 650 .67rem/1.15 system-ui, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .085em;
+}
+
+.journal-page h3 { margin: .75rem 0 .35rem; color: #342219; font: 600 clamp(1.25rem, 4vw, 1.72rem)/1.17 Cinzel, Georgia, serif; }
+.journal-page h4 { margin: 1rem 0 .28rem; color: #603827; font: 650 .73rem/1.2 system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+.journal-page p { margin: 0; font-size: .98rem; line-height: 1.4; }
+.journal-page .mission-objective { display: flex; flex-direction: row-reverse; justify-content: start; gap: .55rem; font-weight: bold; }
+.journal-page[data-mission-complete] .mission-objective { color: #384722; }
+
+@media (max-width: 560px) {
+  .level-mission { margin-top: .65rem; padding-right: .46rem; }
+  .level-mission h2::after { right: -.59rem; }
+  .level-mission p { font-size: .71rem; }
+  .level-mission .mission-objective { font-size: .65rem; gap: .27rem; }
+  .level-shortcuts-grid { grid-template-columns: 1fr; }
+}

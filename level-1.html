@@ -8,9 +8,12 @@
   <link rel="stylesheet" href="css/level-1.css">
   <link rel="stylesheet" href="css/level-hud.css">
   <link rel="stylesheet" href="css/inventory-case.css">
+  <link rel="stylesheet" href="css/level-door.css">
+  <link rel="stylesheet" href="css/level-menus.css">
   <script type="module">
     import "./js/session.js";
     import "./js/ui.js";
+    import "./js/audio-options.js";
     import "./js/level-1.js";
   </script>
 </head>
@@ -46,6 +49,15 @@
             <span>Infecção</span><i></i><b>0%</b>
           </div>
         </div>
+        <div id="level-inventory" class="inventory-case" aria-label="Inventário" hidden>
+          <div class="inventory-grid" role="group" aria-label="Maleta, 10 colunas e 7 linhas">
+            <span class="inventory-drop" aria-hidden="true" hidden></span>
+          </div>
+          <span class="inventory-handle" aria-hidden="true"></span>
+          <button class="inventory-sort-latch" type="button" aria-label="Arrumar itens da maleta" title="Arrumar automaticamente os itens">
+            <svg viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v10H3zM3 11h18M9 7v10m6-10v10M8 4h8m-3-2 3 2-3 2"/></svg>
+          </button>
+        </div>
       </div>
       <section class="level-hud-loadout" aria-label="Equipamento">
         <div class="hud-weapon hud-plate">
@@ -68,45 +80,135 @@
     </aside>
     <header class="level-toolbar">
       <h1 id="level-title">Village Survivors</h1>
-      <div class="level-actions">
-        <button type="button" id="level-character" disabled>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M3 10a9 9 0 0 1 15-4l2 2m0-5v5h-5M21 14a9 9 0 0 1-15 4l-2-2m0 5v-5h5"/>
-          </svg>
-          <span>Armeiro</span>
-        </button>
-        <a id="back-to-title" href="index.html">Voltar</a>
-        <button class="ui-fullscreen" type="button" data-fullscreen aria-pressed="false" aria-label="Entrar em tela cheia" title="Entrar em tela cheia"><span class="ui-fullscreen-icon" aria-hidden="true"></span></button>
+      <div class="level-sidebar">
+        <div class="level-actions">
+          <button type="button" id="level-character" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M3 10a9 9 0 0 1 15-4l2 2m0-5v5h-5M21 14a9 9 0 0 1-15 4l-2-2m0 5v-5h5"/>
+            </svg>
+            <span>Armeiro</span>
+          </button>
+          <a id="back-to-title" href="index.html" title="Voltar" aria-label="Voltar">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m10 6-6 6 6 6m-6-6h16"/></svg>
+            <span>Voltar</span>
+          </a>
+          <button class="game-icon" type="button" data-audio-options aria-label="Configurações" title="Configurações (P)" aria-keyshortcuts="P" data-game-shortcut="P">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m10 3-.7 2.5-1.5.9-2.5-.7-1.9 3.2 1.9 1.8v1.7L3.4 14l1.9 3.2 2.5-.7 1.5.9.7 2.6h3.8l.6-2.6 1.5-.9 2.6.7 1.9-3.2-1.9-1.6v-1.7L20.4 9l-1.9-3.3-2.5.7-1.5-.9-.7-2.5z"/><circle cx="12" cy="11.5" r="3.1"/></svg>
+          </button>
+          <button class="game-icon" type="button" aria-label="Atalhos" title="Atalhos (H)" aria-keyshortcuts="H" data-game-shortcut="H" aria-haspopup="dialog" aria-controls="level-shortcuts">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="1.5"/><path d="M7 10h.1m3.2 0h.1m3.2 0h.1m3.3 0h.1M7 14h.1m3.2 0h6.8"/></svg>
+          </button>
+          <button class="game-icon" type="button" aria-label="Diário" title="Diário (J)" aria-keyshortcuts="J" data-game-shortcut="J" aria-haspopup="dialog" aria-controls="level-journal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h13v16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2m-2 13h14M8 4v13m3-9h4m-4 3h4"/></svg>
+          </button>
+          <button class="ui-fullscreen" type="button" data-fullscreen aria-pressed="false" aria-label="Entrar em tela cheia" title="Entrar em tela cheia"><span class="ui-fullscreen-icon" aria-hidden="true"></span></button>
+        </div>
+        <aside class="level-mission" aria-label="Missão atual">
+          <h2 data-mission="title"></h2>
+          <p data-mission="description"></p>
+          <p class="mission-objective" data-mission="objective" aria-live="polite"></p>
+        </aside>
       </div>
     </header>
     <p id="level-controls" class="level-controls-description">
       Use A e D para se mover, Shift para correr e Ctrl para agachar. Segure o botão direito do mouse para mirar.
       O botão esquerdo dispara enquanto você mira ou executa um golpe corpo a corpo. Use R para recarregar.
       Toque E para trocar a erva ou segure para usar. Toque Q para trocar a granada ou segure para preparar.
-      Com Q pressionado, o botão direito arremessa a granada. Solte Q para cancelar.
-      Tab abre a maleta. Use as teclas de 0 a 9 sobre uma arma na maleta para configurar os atalhos.
+      Com Q pressionado, o botão esquerdo arremessa a granada. Solte Q para cancelar.
+      Tab abre a maleta. Arraste-a pela borda metálica. Use as teclas de 0 a 9 sobre uma arma na maleta para configurar os atalhos.
+      Use E para interagir com portas próximas, P para ajustar o áudio, H para abrir a lista de atalhos e J para consultar o diário.
     </p>
     <p id="level-status" class="level-status" role="status">Carregando cenário…</p>
-    <dialog id="level-inventory" class="game-dialog" aria-labelledby="level-inventory-title" aria-describedby="inventory-shortcut-help">
-      <div class="game-panel">
+    <button id="level-door-prompt" class="level-door-prompt" type="button" aria-keyshortcuts="E" hidden><kbd>E</kbd><span></span></button>
+    <section id="level-lock" class="level-lock" aria-labelledby="level-lock-title" hidden>
+      <header><h2 id="level-lock-title">Fechadura</h2><span id="level-lock-pins" aria-label="Travas abertas"></span></header>
+      <div class="lock-mechanism" aria-hidden="true">
+        <svg viewBox="0 0 160 115">
+          <circle class="lock-face" cx="80" cy="73" r="54"/>
+          <circle class="lock-cylinder" cx="80" cy="85" r="16"/>
+          <path class="lock-track" d="M22.9 97 A 62 62 0 1 1 137.1 97"/>
+          <path class="lock-window"/>
+          <g class="lock-needle"><path d="M80 73V17"/><circle cx="80" cy="73" r="3.5"/></g>
+          <path class="lock-keyway" d="M84 84a5 5 0 1 0-8 0l-2 9h12z"/>
+          <path class="lock-notch" d="M40 94l4-2M38 58l4 1M57 39l2 4M80 32v5M103 39l-2 4M122 58l-4 1M120 94l-4-2"/>
+        </svg>
+      </div>
+      <p id="level-lock-status" aria-live="polite">Acione quando o ponteiro cruzar a faixa iluminada.</p>
+      <footer><button class="lock-strike" type="button"><kbd>Espaço</kbd> Acionar</button><button class="lock-cancel" type="button"><kbd>Esc</kbd> Sair</button></footer>
+    </section>
+    <dialog id="level-shortcuts" class="game-dialog level-shortcuts" aria-labelledby="level-shortcuts-title" data-game-frame>
+      <form method="dialog" class="game-panel">
         <header class="game-dialog-header">
-          <h2 id="level-inventory-title">Inventário</h2>
-          <button id="level-inventory-close" type="button" class="game-icon" aria-label="Fechar inventário" title="Fechar inventário">
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 4 12 12M16 4 4 16"/></svg>
+          <h2 id="level-shortcuts-title">Atalhos</h2>
+          <button class="game-icon" type="submit" aria-label="Fechar atalhos" title="Fechar atalhos">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m6 6 12 12M18 6 6 18"/></svg>
           </button>
         </header>
-        <div class="inventory-case">
-          <div class="inventory-grid" role="group" aria-label="Maleta, 10 colunas e 7 linhas">
-            <span class="inventory-drop" aria-hidden="true" hidden></span>
-          </div>
-          <span class="inventory-handle" aria-hidden="true"></span>
-          <button class="inventory-sort-latch" type="button" aria-label="Arrumar itens da maleta" title="Arrumar automaticamente os itens">
-            <svg viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v10H3zM3 11h18M9 7v10m6-10v10M8 4h8m-3-2 3 2-3 2"/></svg>
-          </button>
+        <div class="level-shortcuts-grid">
+          <section>
+            <h3>Movimento e exploração</h3>
+            <dl>
+              <div><dt><kbd>A</kbd> <kbd>D</kbd></dt><dd>Mover-se</dd></div>
+              <div><dt><kbd>Shift</kbd></dt><dd>Segure para correr</dd></div>
+              <div><dt><kbd>Ctrl</kbd></dt><dd>Segure para agachar</dd></div>
+              <div><dt>Cursor</dt><dd>Olhar e virar o personagem</dd></div>
+              <div><dt><kbd>E</kbd></dt><dd>Interagir com uma porta próxima</dd></div>
+              <div><dt><kbd>Espaço</kbd></dt><dd>Acionar a gazua na fechadura</dd></div>
+            </dl>
+          </section>
+          <section>
+            <h3>Combate</h3>
+            <dl>
+              <div><dt>Botão direito</dt><dd>Segure para mirar</dd></div>
+              <div><dt>Botão esquerdo</dt><dd>Atirar ao mirar ou golpear com a arma corpo a corpo</dd></div>
+              <div><dt><kbd>R</kbd></dt><dd>Recarregar</dd></div>
+              <div><dt><kbd>0</kbd>–<kbd>9</kbd></dt><dd>Equipar a arma vinculada</dd></div>
+              <div><dt><kbd>Q</kbd></dt><dd>Toque para trocar a granada. Segure para prever a trajetória, clique com o esquerdo para lançar ou solte para cancelar.</dd></div>
+              <div><dt><kbd>E</kbd></dt><dd>Toque para trocar a erva longe de portas. Segure para consumir.</dd></div>
+            </dl>
+          </section>
+          <section>
+            <h3>Maleta</h3>
+            <dl>
+              <div><dt><kbd>Tab</kbd></dt><dd>Abrir ou fechar a maleta</dd></div>
+              <div><dt><kbd>0</kbd>–<kbd>9</kbd></dt><dd>Vincular um atalho à arma sob o cursor</dd></div>
+              <div><dt>Botão esquerdo</dt><dd>Arrastar um item ou mover a maleta pela borda metálica</dd></div>
+              <div><dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Mover um item ao focá-lo</dd></div>
+            </dl>
+          </section>
+          <section>
+            <h3>Interface</h3>
+            <dl>
+              <div><dt><kbd>P</kbd></dt><dd>Configurações de áudio</dd></div>
+              <div><dt><kbd>J</kbd></dt><dd>Diário de missões</dd></div>
+              <div><dt><kbd>H</kbd></dt><dd>Guia de atalhos</dd></div>
+              <div><dt><kbd>M</kbd></dt><dd>Ativar ou silenciar o som</dd></div>
+              <div><dt><kbd>Esc</kbd></dt><dd>Fechar a tela ou cancelar o arrombamento</dd></div>
+              <div><dt><kbd>F11</kbd></dt><dd>Alternar a tela cheia do navegador</dd></div>
+            </dl>
+          </section>
         </div>
-        <p id="inventory-shortcut-help">Aponte para uma arma e aperte <kbd>0</kbd>–<kbd>9</kbd> para definir o atalho.</p>
-        <output id="inventory-shortcut-feedback" aria-live="polite"></output>
-      </div>
+      </form>
+    </dialog>
+    <dialog id="level-journal" class="game-dialog level-journal" aria-labelledby="level-journal-title">
+      <form method="dialog" class="game-panel journal-cover">
+        <header class="game-dialog-header">
+          <h2 id="level-journal-title">Diário</h2>
+          <button class="game-icon" type="submit" aria-label="Fechar diário" title="Fechar diário">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </header>
+        <article class="journal-page">
+          <header class="journal-record">
+            <span>Fase 1</span>
+            <span data-mission="status"></span>
+          </header>
+          <h3 data-mission="title"></h3>
+          <p data-mission="description"></p>
+          <h4>Objetivo</h4>
+          <p class="mission-objective" data-mission="objective"></p>
+        </article>
+      </form>
     </dialog>
   </main>
 </body>
