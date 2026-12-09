@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fase 1 · Village Survivors | Survival Chronicles</title>
+  <link rel="stylesheet" href="css/ui.css">
+  <link rel="stylesheet" href="css/level-1.css">
+  <script type="module">
+    import "./js/session.js";
+    import "./js/ui.js";
+    import "./js/level-1.js";
+  </script>
+</head>
+<body>
+  <main class="level" aria-labelledby="level-title">
+    <canvas id="level-scene" aria-label="Cenário de teste da primeira fase" aria-describedby="level-controls"></canvas>
+    <header class="level-toolbar">
+      <div>
+        <h1 id="level-title">Village Survivors</h1>
+        <p id="level-controls"><kbd>A</kbd> <kbd>D</kbd> Mover&nbsp; <kbd>W</kbd> Saltar</p>
+      </div>
+      <div class="level-actions">
+        <a id="back-to-title" href="index.html">Voltar</a>
+        <button class="ui-fullscreen" type="button" data-fullscreen aria-pressed="false" aria-label="Entrar em tela cheia" title="Entrar em tela cheia"><span class="ui-fullscreen-icon" aria-hidden="true"></span></button>
+      </div>
+    </header>
+    <p id="level-status" class="level-status" role="status">Carregando cenário…</p>
+  </main>
+</body>
+</html>

@@ -194,7 +194,7 @@ dialog.game-dialog {
   margin-top: .8rem;
 }
 
-.cutscene-card .game-dialog-actions:has([hidden]) { display: none; }
+.cutscene-card .game-dialog-actions:not(:has(button:not([hidden]))) { display: none; }
 
 .audio-options-emblem {
   flex: 0 0 2.35rem;

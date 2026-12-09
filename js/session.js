@@ -10,6 +10,7 @@ import "./rooms.js";
   let lobbyView = document.getElementById("lobby-view");
   let campView = document.getElementById("camp-view");
   let cutsceneView = document.getElementById("cutscene-view");
+  let levelOneView = document.getElementById("level-1-view");
   const titleScreen = document.getElementById("title-screen");
   const backLink = document.getElementById("back-to-title");
   const campLink = document.getElementById("go-to-camp");
@@ -85,6 +86,7 @@ import "./rooms.js";
   }
 
   function activeView() {
+    if (levelOneView && !levelOneView.hidden) return levelOneView;
     if (cutsceneView && !cutsceneView.hidden) return cutsceneView;
     if (campView && !campView.hidden) return campView;
     if (lobbyView && !lobbyView.hidden) return lobbyView;
@@ -183,23 +185,34 @@ import "./rooms.js";
 
   function showCurrentScreen() {
     if (!lobbyView || leaving) return;
-    const wantsRoom = location.hash === "#lobby" || location.hash === "#camp" || location.hash.startsWith("#cutscene/");
+    const wantsRoom = ["#lobby", "#camp", "#level-1"].includes(location.hash) || location.hash.startsWith("#cutscene/");
     if (wantsRoom && !rooms.hasSession) history.replaceState(null, "", "#title");
     const inLobby = location.hash === "#lobby";
     const inCamp = Boolean(campView && location.hash === "#camp");
+    const inLevel = Boolean(levelOneView && location.hash === "#level-1");
     const cutscene = cutsceneView && location.hash.startsWith("#cutscene/") ? cutscenePath(location.hash.slice(10)) : null;
-    if (!inLobby && !inCamp && !cutscene && rooms.hasSession) rooms.leave();
+    if (!inLobby && !inCamp && !cutscene && !inLevel && rooms.hasSession) rooms.leave();
     window.SCCampSound?.setActive(inCamp);
-    window.SCAudio?.pauseMenuMusic(Boolean(cutscene));
+    window.SCAudio?.pauseMenuMusic(Boolean(cutscene) || inLevel);
     const lobbyWasVisible = !lobbyView.hidden;
-    titleScreen.hidden = inLobby || inCamp || Boolean(cutscene);
+    titleScreen.hidden = inLobby || inCamp || Boolean(cutscene) || inLevel;
     lobbyView.hidden = !inLobby;
     if (campView) campView.hidden = !inCamp;
     if (cutsceneView) cutsceneView.hidden = !cutscene;
+    if (levelOneView) levelOneView.hidden = !inLevel;
     if (lobbyWasVisible !== inLobby && lobbyView.hasAttribute("src") && lobbyView.contentWindow) {
       send(lobbyView.contentWindow, "frame-visibility", inLobby);
       if (inLobby) send(lobbyView.contentWindow, "audio-state", audioSettings.get());
     }
+    if (inLevel) {
+      campView = clearFrame(campView);
+      cutsceneView = clearFrame(cutsceneView);
+      if (!levelOneView.hasAttribute("src")) levelOneView.src = "level-1.html?embedded=1";
+      syncFullscreen();
+      levelOneView.focus();
+      return;
+    }
+    levelOneView = clearFrame(levelOneView);
     if (cutscene) {
       campView = clearFrame(campView);
       const src = cutscene + "&embedded=1";
@@ -226,13 +239,14 @@ import "./rooms.js";
     document.getElementById("btn-create").focus({ preventScroll: true });
   }
 
+  function returnToLobby() {
+    if (location.hash === "#lobby" && rooms.connected && rooms.room?.players.some((player) => player.id === rooms.playerId && player.inGame)) {
+      rooms.action("return").catch(() => {});
+    }
+  }
+
   if (lobbyView) {
     rooms.events.addEventListener("notice", ({ detail }) => showNotice(detail));
-    const returnToLobby = () => {
-      if (location.hash === "#lobby" && rooms.connected && rooms.room?.players.some((player) => player.id === rooms.playerId && player.inGame)) {
-        rooms.action("return").catch(() => {});
-      }
-    };
     rooms.events.addEventListener("change", returnToLobby);
     rooms.events.addEventListener("lost", (event) => {
       history.replaceState(null, "", "#title");
@@ -300,17 +314,26 @@ import "./rooms.js";
           showCurrentScreen();
         }
         break;
-      case "back":
-        if ((view === campView || view === cutsceneView) && history.state?.fromLobby) history.back();
-        else if (view === campView || view === cutsceneView) {
+      case "level-1":
+        if (view === cutsceneView && levelOneView && rooms.hasSession) {
+          history.replaceState(history.state, "", "#level-1");
+          showCurrentScreen();
+        }
+        break;
+      case "back": {
+        const fromSideScreen = view === campView || view === cutsceneView || view === levelOneView;
+        if (fromSideScreen && history.state?.fromLobby) history.back();
+        else if (fromSideScreen) {
           history.replaceState(null, "", "#lobby");
           showCurrentScreen();
+          returnToLobby();
         } else if (history.state?.fromTitle) history.back();
         else {
           history.replaceState(null, "", "#title");
           showCurrentScreen();
         }
         break;
+      }
     }
   });
 
@@ -320,6 +343,13 @@ import "./rooms.js";
   }
 
   window.SCSession = {
+    enterLevelOne() {
+      if (embedded) send(window.parent, "level-1");
+      else {
+        leaving = true;
+        location.href = "level-1.html";
+      }
+    },
     enterLobby() {
       if (!lobbyView || !rooms.hasSession) return;
       history.pushState({ fromTitle: true }, "", "#lobby");

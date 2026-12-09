@@ -17,6 +17,7 @@ import "./audio-settings.js";
   const status = document.getElementById("cutscene-status");
   const playButton = document.getElementById("cutscene-play");
   const pauseButton = document.getElementById("cutscene-pause");
+  const continueButton = document.getElementById("cutscene-continue");
   const perspective = document.getElementById("cutscene-perspective");
   const perspectiveSound = document.getElementById("perspective-sound");
   const stages = [intro, { duration: 3.7 }, characterScene];
@@ -50,6 +51,7 @@ import "./audio-settings.js";
     pauseButton.hidden = true;
     status.textContent = message;
     playButton.hidden = !action;
+    continueButton.hidden = !complete;
     if (action) playButton.textContent = action;
   }
 
@@ -191,6 +193,7 @@ import "./audio-settings.js";
     pauseScene("Cutscene pausada", "Continuar cutscene");
     playButton.focus({ preventScroll: true });
   });
+  continueButton.addEventListener("click", () => window.SCSession.enterLevelOne());
 
   loadStage(0, 0);
   playScene();

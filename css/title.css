@@ -118,7 +118,7 @@ a { color: inherit; text-decoration: none; }
   width: 1px;
   background: linear-gradient(transparent, #ad8869a6, transparent);
 }
-#lobby-view, #camp-view, #cutscene-view { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #130f11; }
+#lobby-view, #camp-view, #cutscene-view, #level-1-view { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #130f11; }
 .exit-screen a { padding: 5px 11px; border: 1px solid #956f5c; }
 .exit-screen:not([hidden]) { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 12px; }
 

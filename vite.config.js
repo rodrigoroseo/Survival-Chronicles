@@ -6,7 +6,7 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       input: Object.fromEntries(
-        ["index", "lobby", "camp", "cutscene"].map((page) => [page, fileURLToPath(new URL(page + ".html", import.meta.url))]),
+        ["index", "lobby", "camp", "cutscene", "level-1"].map((page) => [page, fileURLToPath(new URL(page + ".html", import.meta.url))]),
       ),
     },
   },
