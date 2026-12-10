@@ -1,3 +1,5 @@
+import { canvasDensity, lowPower } from "./render-budget.js";
+
 (function () {
   "use strict";
 
@@ -21,7 +23,8 @@
   let frame = null;
   let previousTime = null;
   let elapsed = 0;
-  let frameVisible = true;
+  let frameVisible = !new URLSearchParams(location.search).has("embedded")
+    && !document.querySelector("#game-loader:not([hidden])");
   let nextFlyby = random(7, 12);
   let flyby = null;
 
@@ -127,10 +130,10 @@
     };
   }
 
-  const embers = Array.from({ length: title ? 60 : 48 }, () => spawnEmber(true));
-  const smoke = Array.from({ length: 16 }, () => spawnSmoke(true));
-  const soot = Array.from({ length: 21 }, () => spawnSoot(true));
-  const dust = Array.from({ length: 29 }, () => ({
+  const embers = Array.from({ length: lowPower ? 26 : title ? 60 : 48 }, () => spawnEmber(true));
+  const smoke = Array.from({ length: lowPower ? 9 : 16 }, () => spawnSmoke(true));
+  const soot = Array.from({ length: lowPower ? 12 : 21 }, () => spawnSoot(true));
+  const dust = Array.from({ length: lowPower ? 12 : 29 }, () => ({
     x: Math.random(),
     y: Math.random(),
     speed: random(.012, .044),
@@ -234,7 +237,7 @@
   function resize() {
     width = window.innerWidth;
     height = window.innerHeight;
-    const density = Math.min(window.devicePixelRatio || 1, 1.5);
+    const density = canvasDensity(Math.max(1, width), 1920, 1.2);
     particleScale = Math.max(.57, Math.min(1.55, width / 1672, height / 820));
     for (const [canvas, ctx] of [[background, back], [foreground, front]]) {
       canvas.width = Math.round(width * density);
@@ -244,12 +247,13 @@
   }
 
   function render(time) {
+    frame = window.requestAnimationFrame(render);
+    if (previousTime !== null && time - previousTime < (lowPower ? 31 : 21)) return;
     const delta = previousTime === null ? 0 : Math.min((time - previousTime) / 1000, .05);
     previousTime = time;
     elapsed += delta;
     renderBackground(delta);
     renderForeground();
-    frame = window.requestAnimationFrame(render);
   }
 
   function syncAnimation() {

@@ -54,7 +54,7 @@ function initializeLobby() {
     const viewport = document.documentElement;
     const scale = Math.min(1, viewport.clientWidth / screen.scrollWidth, viewport.clientHeight / screen.scrollHeight);
     screen.style.setProperty("--lobby-scale", scale);
-    rememberLobbyCaseSize(inventory, scale);
+    if (!window.frameElement?.hidden) rememberLobbyCaseSize(inventory, scale);
   }
 
   function displayCharacter(id) {
@@ -354,4 +354,9 @@ function initializeLobby() {
   new ResizeObserver(fitLobby).observe(screen);
   render();
   fitLobby();
+  Promise.allSettled([...screen.querySelectorAll("img")].map(image => image.decode()))
+    .then(() => {
+      fitLobby();
+      window.SCSession.stageReady("lobby");
+    });
 }

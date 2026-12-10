@@ -41,5 +41,6 @@ export function bindLevelCaseDrag(element) {
     place(offsetX, offsetY);
   }
   window.addEventListener("resize", fit);
+  window.addEventListener("sc-fullscreen-change", fit);
   return { stop, fit };
 }

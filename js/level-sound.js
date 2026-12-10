@@ -49,6 +49,7 @@ let breathLevel = 0;
 let breath = breathing[0];
 let context;
 let effectsBus;
+let visibleFrame = !new URLSearchParams(location.search).has("preload");
 let suspended = false;
 let indoors = false;
 
@@ -65,10 +66,10 @@ function unlock() {
 function reconcile() {
   for (const { audio, channel, gain } of loops) {
     audio.volume = gain * settings.gain(channel) * (indoors && channel === "effects" ? .28 : 1);
-    if (suspended || document.hidden || !audio.volume) audio.pause();
+    if (suspended || !visibleFrame || document.hidden || !audio.volume) audio.pause();
     else if (audio.paused) audio.play().catch(() => {});
   }
-  if (effectsBus) effectsBus.gain.value = suspended || document.hidden ? 0 : settings.gain("effects");
+  if (effectsBus) effectsBus.gain.value = suspended || !visibleFrame || document.hidden ? 0 : settings.gain("effects");
   reconcileBreathing();
 }
 
@@ -79,7 +80,7 @@ export function setLevelIndoors(active) {
 
 function reconcileBreathing() {
   breath.audio.volume = breath.gain * breathLevel * settings.gain("effects");
-  if (suspended || document.hidden || breath.audio.volume < .002) breath.audio.pause();
+  if (suspended || !visibleFrame || document.hidden || breath.audio.volume < .002) breath.audio.pause();
   else if (breath.audio.paused) breath.audio.play().catch(() => {});
 }
 
@@ -98,7 +99,7 @@ export function updateLevelBreathing(character, effort, delta) {
 
 export function playLevelSound(kind, strength = 1, rate = 1) {
   const { buffer, start, end, gain } = cues[kind];
-  if (!buffer || !context || suspended || document.hidden || !settings.gain("effects")) return;
+  if (!buffer || !context || suspended || !visibleFrame || document.hidden || !settings.gain("effects")) return;
   const source = context.createBufferSource();
   const volume = context.createGain();
   const time = context.currentTime;
@@ -127,4 +128,8 @@ window.addEventListener("pagehide", () => {
   reconcile();
 });
 document.addEventListener("visibilitychange", reconcile);
+window.addEventListener("sc-frame-visibility", ({ detail }) => {
+  visibleFrame = detail;
+  reconcile();
+});
 reconcile();

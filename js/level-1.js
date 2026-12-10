@@ -1,5 +1,5 @@
-import farArt from "../src/levels/level-1/level-1-bg.png";
-import nearArt from "../src/levels/level-1/level-1-near-bg.png";
+import farArt from "../src/levels/level-1/level-1-bg.jpg";
+import nearArt from "../src/levels/level-1/level-1-near-bg.jpg";
 import foregroundArt from "../src/levels/level-1/level-1-foreground.png";
 import dividerArt from "../src/levels/level-1/level-1-div.png";
 import partOneArt from "../src/levels/level-1/level-1-level-part-1.png";
@@ -25,6 +25,7 @@ import { createLevelGrenades, drawGrenadePreview, planGrenade } from "./level-gr
 import { bindLevelCaseDrag } from "./level-case.js";
 import { createLevelDoor } from "./level-door.js";
 import { createLevelMission } from "./level-mission.js";
+import { canvasDensity, lowPower } from "./render-budget.js";
 
 const canvas = document.getElementById("level-scene");
 const status = document.getElementById("level-status");
@@ -41,7 +42,9 @@ const hasOpenDialog = () => dialogs.some(dialog => dialog.open);
 const completeTraversal = createLevelMission(document.getElementById("level"));
 const context = canvas.getContext("2d", { alpha: false });
 const world = { width: 0, groundY: 912, ambientLight: .44, actors: [] };
-const characterParam = new URLSearchParams(location.search).get("character");
+const params = new URLSearchParams(location.search);
+const characterParam = params.get("character");
+let frameVisible = !params.has("preload");
 let characterIndex = Math.max(0, characters.findIndex(character => character.id === characterParam));
 const player = {
   character: characters[characterIndex].id, x: 0, y: world.groundY, facing: 1, direction: 0,
@@ -459,10 +462,11 @@ function draw(time, delta) {
 }
 
 function resize() {
+  if (!frameVisible) return;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height) return;
-  const dpi = Math.min(window.devicePixelRatio || 1, 2);
+  const dpi = canvasDensity(width, 2400, 1.5);
   const scale = Math.max(height / 724, width / 2400);
   const firstLayout = sceneWidth === undefined;
   if (firstLayout) player.x = Math.min(670, width / scale * .46);
@@ -563,6 +567,10 @@ function movePlayer(elapsed, facingChanged, attackPressed = false) {
 
 function animate(now) {
   frameId = null;
+  if (previousFrame !== undefined && now - previousFrame < (lowPower ? 30 : 15)) {
+    requestFrame();
+    return;
+  }
   const elapsed = previousFrame === undefined ? 0 : Math.min((now - previousFrame) / 1000, .05);
   advanceItemHolds(now);
   movePlayer(elapsed, steerTowardPointer());
@@ -587,7 +595,7 @@ function animate(now) {
 }
 
 function requestFrame() {
-  if (frameId === null && pixelScale && !document.hidden) frameId = requestAnimationFrame(animate);
+  if (frameId === null && pixelScale && frameVisible && !document.hidden) frameId = requestAnimationFrame(animate);
 }
 
 function setAiming(active) {
@@ -913,6 +921,17 @@ function bindControls() {
       requestFrame();
     }
   });
+  window.addEventListener("sc-frame-visibility", ({ detail }) => {
+    frameVisible = detail;
+    previousFrame = undefined;
+    if (detail) {
+      resize();
+      requestFrame();
+    } else if (frameId !== null) {
+      cancelAnimationFrame(frameId);
+      frameId = null;
+    }
+  });
 }
 
 async function start() {
@@ -921,6 +940,7 @@ async function start() {
     createLevelSigns(gameplayParts[0], loadImage),
     ...[farArt, nearArt, foregroundArt, dividerArt, ...gameplayParts.map(({ src }) => src)].map(loadImage),
   ]);
+  const yieldForPage = () => new Promise(resolve => setTimeout(resolve, 0));
   const sprites = Object.fromEntries(Object.entries(frames).map(([name, bounds]) => [name, cutSprite(atlas, bounds)]));
   const gameplay = gameplayParts.map(({ scale, sourceX = 0, x, y }, index) => {
     const image = images[index];
@@ -938,17 +958,22 @@ async function start() {
   });
   const lighting = createLevelLighting(gameplay, dividers, foreground, sprites);
   const farNight = lighting.grade(far, "far");
+  await yieldForPage();
   const nearNight = lighting.grade(cutVillageSky(near), "near");
+  await yieldForPage();
   for (const [name, sprite] of Object.entries(sprites)) {
     sprite.image = lighting.grade(sprite.image, "foreground");
     sprite.animation = wind.create(sprite.image, "foreground", name);
+    if (lowPower || !frameVisible) await yieldForPage();
   }
-  gameplay.forEach((piece, i) => {
+  for (const [i, piece] of gameplay.entries()) {
     piece.animation = wind.create(lighting.grade(piece.image, "gameplay"), "gameplay", i + 1);
-  });
-  dividers.forEach((piece, i) => {
+    await yieldForPage();
+  }
+  for (const [i, piece] of dividers.entries()) {
     piece.animation = wind.create(lighting.grade(piece.image, "divider"), "divider", i);
-  });
+    if (lowPower || !frameVisible) await yieldForPage();
+  }
   const door = createLevelDoor({ ...gameplayParts[0], image: images[0] },
     kind => window.SCSession.playUI(kind),
     () => {
@@ -978,6 +1003,10 @@ async function start() {
   status.hidden = true;
   canvas.classList.add("level-scene-ready");
   bindControls();
+  window.SCSession.stageReady("level");
 }
 
-start().catch(() => { status.textContent = "Não foi possível carregar o cenário."; });
+start().catch(() => {
+  status.textContent = "Não foi possível carregar o cenário.";
+  window.SCSession.stageReady("level", false);
+});

@@ -10,7 +10,7 @@ body::before {
   content: "";
   position: fixed;
   inset: -20px;
-  background: linear-gradient(#100e13b8, #110c10e6), url("../src/camp/camp-bg.png") center / cover;
+  background: linear-gradient(#100e13b8, #110c10e6), url("../src/camp/camp-bg.jpg") center / cover;
   filter: blur(14px);
   pointer-events: none;
 }
@@ -173,7 +173,7 @@ button, select { cursor: pointer; }
   display: block;
   width: 100%;
   aspect-ratio: var(--sign-ratio);
-  background: url("../src/camp/camp-bg.png") var(--sign-position) / var(--sign-size) no-repeat;
+  background: url("../src/camp/camp-bg.jpg") var(--sign-position) / var(--sign-size) no-repeat;
   clip-path: polygon(3% 0, 97% 0, 100% 13%, 100% 87%, 97% 100%, 3% 100%, 0 87%, 0 13%);
   transform: translateY(var(--plate-lift, 0));
   filter: brightness(var(--plate-light, 1)) saturate(var(--plate-saturation, 1));
@@ -217,4 +217,8 @@ button, select { cursor: pointer; }
   .water-streaks, .water-foam, .cloth-motion, .chain-motion, .herb-motion, .camp-header h1 { animation: none; }
   .camp-world, .camp-near { transform: none; }
   .camp-access button::before, .camp-access button::after { transition: none; transform: none; }
+}
+.camp-lightweight .cloth-motion, .camp-lightweight .chain-motion, .camp-lightweight .herb-motion {
+  animation: none;
+  visibility: hidden;
 }

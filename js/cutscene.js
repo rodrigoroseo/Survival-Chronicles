@@ -1,200 +1,298 @@
 import "./cutscene-scenes.js";
 import "./audio-settings.js";
+import { loadScene } from "./preload.js";
+import { createCinematicMap, mapOpeningDuration, mapClosingDuration } from "./cutscene-map.js";
+import alarmSource from "../src/cutscene/alarm-danger.mp3";
+import staticSource from "../src/cutscene/tv-static-noise.mp3";
 
-(function () {
-  "use strict";
+const params = new URLSearchParams(location.search);
+const character = params.get("character") ?? "dante";
+const roundId = params.get("round");
+const embedded = window.parent !== window && params.has("embedded");
+const record = Object.hasOwn(window.SCCutscene, character) ? window.SCCutscene[character] : null;
+const intro = window.SCCutsceneIntro;
+const settings = window.SCAudioSettings;
+const get = id => document.getElementById(id);
+const voice = get("cutscene-voice");
+const video = get("cutscene-video");
+const music = get("cutscene-music");
+const effects = get("cutscene-effects");
+const perspective = get("cutscene-perspective");
+const perspectiveSound = get("perspective-sound");
+const overlay = get("cutscene-overlay");
+const status = get("cutscene-status");
+const playButton = get("cutscene-play");
+const pauseButton = get("cutscene-pause");
+const soundButton = get("cutscene-sound");
+const map = record && createCinematicMap(character, record.name);
+const timeline = [mapOpeningDuration, intro.duration, 3.7, record?.duration ?? 0, mapClosingDuration];
+const sceneTracks = [[video, voice, music, effects], [video, voice, music, effects].map(element => {
+  const copy = element.cloneNode(false);
+  copy.removeAttribute("id");
+  copy.hidden = true;
+  element.after(copy);
+  return copy;
+})];
+const alarm = new Audio(alarmSource);
+const television = new Audio(staticSource);
+const mapSweep = new Audio(perspectiveSound.src);
+for (const audio of [alarm, television, mapSweep]) audio.preload = "auto";
+const nodes = [...sceneTracks.flat(), perspectiveSound, alarm, television, mapSweep];
+const trying = new WeakSet();
+const blocked = new Set();
+let mediaReady = false;
+let state;
+let startedAt = null;
+let pausedAt = null;
+let stage = -1;
+let ticker;
+let activeMedia = [];
+let requestLevelSent = false;
+let finished = false;
+let retryPhase = false;
+let preparing = false;
 
-  const params = new URLSearchParams(location.search);
-  const character = params.get("character") ?? "dante";
-  const characterScene = Object.hasOwn(window.SCCutscene, character) ? window.SCCutscene[character] : null;
-  const intro = window.SCCutsceneIntro;
-  const settings = window.SCAudioSettings;
-  const video = document.getElementById("cutscene-video");
-  const voice = document.getElementById("cutscene-voice");
-  const music = document.getElementById("cutscene-music");
-  const effects = document.getElementById("cutscene-effects");
-  const overlay = document.getElementById("cutscene-overlay");
-  const status = document.getElementById("cutscene-status");
-  const playButton = document.getElementById("cutscene-play");
-  const pauseButton = document.getElementById("cutscene-pause");
-  const continueButton = document.getElementById("cutscene-continue");
-  const perspective = document.getElementById("cutscene-perspective");
-  const perspectiveSound = document.getElementById("perspective-sound");
-  const stages = [intro, { duration: 3.7 }, characterScene];
-  let stage = 0;
-  let media = [];
-  let startedAt = null;
-  let pausedAt = 0;
-  let ticker;
-  let generation = 0;
-  let pending = false;
-  let complete = false;
+function showOverlay(text, action) {
+  overlay.hidden = false;
+  if (status.textContent !== text) status.textContent = text;
+  playButton.hidden = !action;
+  if (action && playButton.textContent !== action) playButton.textContent = action;
+}
 
-  function position(now = performance.now()) {
-    return startedAt === null ? pausedAt : Math.max(0, (now - startedAt) / 1000);
-  }
+function preparePerspective() {
+  perspective.dataset.character = character;
+  get("perspective-name").textContent = record.name;
+  get("perspective-role").textContent = record.role;
+  get("perspective-portrait").src = `src/lobby/${character}-body.png`;
+  const roster = Object.keys(window.SCCutscene).map((id, index) => {
+    const card = document.createElement("li");
+    card.classList.toggle("is-selected", id === character);
+    card.style.setProperty("--slot", index);
+    const portrait = new Image();
+    portrait.src = `src/lobby/${id}-face.png`;
+    portrait.alt = "";
+    card.append(portrait);
+    return card;
+  });
+  perspective.querySelector(".perspective-roster").replaceChildren(...roster);
+}
 
-  function applyVolumes() {
-    const musicGain = settings.gain("music");
-    const effectsGain = settings.gain("effects");
-    const time = position();
-    const endFade = (stages[stage].duration - time) / 2.4;
-    music.volume = .16 * musicGain * Math.max(0, Math.min(1, time / .65, endFade));
-    effects.volume = .5 * effectsGain;
-    perspectiveSound.volume = effects.volume;
-    voice.muted = musicGain === 0 && effectsGain === 0;
-  }
-
-  function showOverlay(message, action) {
-    perspective.hidden = true;
-    overlay.hidden = false;
-    pauseButton.hidden = true;
-    status.textContent = message;
-    playButton.hidden = !action;
-    continueButton.hidden = !complete;
-    if (action) playButton.textContent = action;
-  }
-
-  function stopPlayback() {
-    generation++;
-    pending = false;
-    startedAt = null;
-    clearInterval(ticker);
-    for (const element of media) element.pause();
-  }
-
-  function pauseScene(message, action) {
-    pausedAt = Math.min(position(), stages[stage].duration);
-    stopPlayback();
-    showOverlay(message, action);
-  }
-
-  function preparePerspective() {
-    perspective.dataset.character = character;
-    document.getElementById("perspective-name").textContent = characterScene.name;
-    document.getElementById("perspective-role").textContent = characterScene.role;
-    document.getElementById("perspective-portrait").src = `src/lobby/${character}-body.png`;
-    const roster = Object.keys(window.SCCutscene).map((id, index) => {
-      const card = document.createElement("li");
-      card.classList.toggle("is-selected", id === character);
-      card.style.setProperty("--slot", index);
-      const portrait = new Image();
-      portrait.src = `src/lobby/${id}-face.png`;
-      portrait.alt = "";
-      card.append(portrait);
-      return card;
-    });
-    perspective.querySelector(".perspective-roster").replaceChildren(...roster);
-  }
-
-  function loadStage(index, time) {
-    for (const element of media) element.pause();
-    stage = index;
-    const scene = stages[stage];
-    const animating = stage === 1;
-    perspective.hidden = !animating;
-    pauseButton.hidden = animating || startedAt === null;
-    if (animating) {
-      media = [perspectiveSound];
-      for (const animation of perspective.getAnimations({ subtree: true })) animation.currentTime = time * 1000;
-      perspectiveSound.currentTime = time;
-      return;
+function hydrate(element, src) {
+  return new Promise((resolve, reject) => {
+    const video = element instanceof HTMLVideoElement;
+    if (video) element.muted = true;
+    const target = video ? "loadeddata" : "loadedmetadata";
+    const timer = setTimeout(fail, 35_000);
+    function done(error) {
+      clearTimeout(timer);
+      element.removeEventListener(target, loaded);
+      element.removeEventListener("error", fail);
+      if (error) reject(error);
+      else resolve();
     }
-    media = scene.effects ? [voice, music, effects, video] : [voice, music, video];
-    video.src = scene.video;
-    voice.src = scene.voice;
-    music.src = scene.music ?? "src/cutscene/suspenseful-dark-background.mp3";
-    if (scene.effects) {
-      effects.src = scene.effects;
-    } else if (effects.hasAttribute("src")) {
-      effects.removeAttribute("src");
-      effects.load();
-    }
-    for (const element of media) element.currentTime = time;
-  }
+    function loaded() { done(); }
+    function fail() { done(new Error("Mídia indisponível.")); }
+    element.addEventListener(target, loaded);
+    element.addEventListener("error", fail);
+    element.src = src;
+    element.load();
+  });
+}
 
-  function tick() {
-    if (startedAt === null) return;
-    // Keep the timeline independent of video decoding and of delayed background timers.
-    const now = performance.now();
-    let next = stage;
-    while (next < stages.length && position(now) >= stages[next].duration) {
-      startedAt += stages[next++].duration * 1000;
-    }
-    if (next === stages.length) {
-      stopPlayback();
-      pausedAt = 0;
-      complete = true;
-      showOverlay("Fim da cutscene", "Rever cutscenes");
-      return;
-    }
-    const time = position(now);
-    if (next !== stage) loadStage(next, time);
-    applyVolumes();
-    for (const element of media) {
-      if (element === video && document.hidden) continue;
-      if (element.error || element.ended || time >= element.duration) continue;
-      if (!element.seeking && time - element.currentTime > .28) element.currentTime = time;
-      if (element.paused) element.play().catch(() => {});
-    }
+function waitingMessage() {
+  if (startedAt !== null || !map) return;
+  const team = state ? ` · ${state.loaded}/${state.total} prontos` : "";
+  if (overlay.hidden || !mediaReady) {
+    map.wait((mediaReady ? "Aguardando o sinal da sala" : "Carregando as cutscenes") + team);
   }
+}
 
-  async function playScene() {
-    if (pending || startedAt !== null) return;
-    const id = ++generation;
-    pending = true;
-    const primaryAudio = media[0];
-    primaryAudio.currentTime = pausedAt;
-    applyVolumes();
-    try {
-      await primaryAudio.play();
-      if (generation !== id) return;
-      pending = false;
-      startedAt = performance.now() - Math.max(pausedAt, primaryAudio.currentTime) * 1000;
-      overlay.hidden = true;
-      pauseButton.hidden = stage === 1;
-      ticker = setInterval(tick, 200);
-      tick();
-      if (document.activeElement === playButton && !pauseButton.hidden) pauseButton.focus({ preventScroll: true });
-    } catch {
-      if (generation === id) pauseScene("Cutscene de abertura", "Reproduzir cutscene");
-    }
+async function prepare() {
+  if (preparing || !record) return;
+  preparing = true;
+  retryPhase = false;
+  overlay.hidden = true;
+  waitingMessage();
+  try {
+    const loader = embedded ? window.parent.SCSession?.sceneMedia ?? loadScene : loadScene;
+    const media = await Promise.all([loader(intro), loader(record), map.ready]);
+    await Promise.all(sceneTracks.flatMap((group, index) => group.map((element, track) => hydrate(element, media[index][track]))));
+    mediaReady = true;
+    if (roundId) window.SCSession.cinematicLoaded(roundId);
+    waitingMessage();
+    begin();
+  } catch {
+    showOverlay("Uma cutscene não pôde ser carregada.", "Tentar novamente");
+  } finally {
+    preparing = false;
   }
+}
 
-  if (!characterScene?.video || !characterScene.voice) {
-    showOverlay("A cutscene deste personagem ainda não está disponível.");
+function begin() {
+  if (!mediaReady || startedAt !== null || finished || (roundId && !Number.isFinite(state?.startsAt))) return;
+  startedAt = performance.now() + (roundId ? state.startsAt - Date.now() : 0);
+  overlay.hidden = true;
+  ticker ||= setInterval(tick, 100);
+  tick();
+}
+
+function playAt(element, at, volume) {
+  if (element.error || !Number.isFinite(element.duration) || at >= element.duration) return;
+  if (element instanceof HTMLVideoElement && document.hidden) {
+    if (!element.paused) element.pause();
     return;
   }
-
-  video.muted = true;
-  voice.volume = .95;
-  preparePerspective();
-  window.addEventListener("sc-audio-state", applyVolumes);
-  document.addEventListener("visibilitychange", tick);
-  window.addEventListener("focus", tick);
-  window.addEventListener("pageshow", tick);
-  for (const element of [video, voice, music, effects, perspectiveSound]) {
-    element.addEventListener("loadedmetadata", tick);
-    element.addEventListener("ended", tick);
-    element.addEventListener("error", () => {
-      if (media.includes(element) && (element === video || element === voice)) {
-        pauseScene("Não foi possível carregar a cutscene.");
-      }
-    });
-  }
-  playButton.addEventListener("click", () => {
-    if (complete) {
-      complete = false;
-      loadStage(0, 0);
+  if (volume !== undefined) element.volume = Math.min(1, volume);
+  if (!element.seeking && (element.paused || Math.abs(at - element.currentTime) > .42)
+    && Math.abs(element.currentTime - at) > .07) element.currentTime = at;
+  if (!element.paused || trying.has(element) || blocked.has(element)) return;
+  trying.add(element);
+  element.play().catch(error => {
+    if (error.name === "NotAllowedError") {
+      blocked.add(element);
+      if (!(element instanceof HTMLVideoElement)) soundButton.hidden = false;
     }
-    playScene();
-  });
-  pauseButton.addEventListener("click", () => {
-    pauseScene("Cutscene pausada", "Continuar cutscene");
-    playButton.focus({ preventScroll: true });
-  });
-  continueButton.addEventListener("click", () => window.SCSession.enterLevelOne(character));
+  }).finally(() => trying.delete(element));
+}
 
-  loadStage(0, 0);
-  playScene();
-})();
+function mapCue(audio, time, from, to, gain, sourceOffset = 0) {
+  if (time < from || time >= to) {
+    if (!audio.paused) audio.pause();
+    return;
+  }
+  const fade = Math.min(1, (time - from) / .12, (to - time) / .3);
+  playAt(audio, time - from + sourceOffset, gain * fade * settings.gain("effects"));
+}
+
+function changeStage(next, time) {
+  stage = next;
+  for (const element of nodes) element.pause();
+  activeMedia = [];
+  for (const [index, [element]] of sceneTracks.entries()) element.hidden = next !== (index ? 3 : 1);
+  if (next >= 2) {
+    for (const element of sceneTracks[0]) {
+      if (!element.hasAttribute("src")) continue;
+      element.removeAttribute("src");
+      element.load();
+    }
+  }
+  if (next === 4) {
+    for (const element of sceneTracks[1]) {
+      element.removeAttribute("src");
+      element.load();
+    }
+  }
+  perspective.hidden = next !== 2;
+  pauseButton.hidden = !!roundId || (next !== 1 && next !== 3);
+  if (next === 0 || next === 4) map.start(next === 0 ? "entry" : "exit", time);
+  else map.hide();
+  if (next === 2) {
+    for (const animation of perspective.getAnimations({ subtree: true })) animation.currentTime = time * 1000;
+  }
+  if (next === 1 || next === 3) activeMedia = sceneTracks[next === 1 ? 0 : 1];
+}
+
+function warmPhase() {
+  if (!requestLevelSent) {
+    requestLevelSent = true;
+    window.SCSession.preloadLevel();
+  }
+}
+
+function tick() {
+  if (startedAt === null || pausedAt !== null) return;
+  let time = (performance.now() - startedAt) / 1000;
+  if (time < 0) return;
+  if (time >= mapOpeningDuration) warmPhase();
+  let next = 0;
+  while (next < timeline.length && time >= timeline[next]) time -= timeline[next++];
+  if (next === timeline.length) {
+    nodes.forEach(element => element.pause());
+    if (embedded && roundId && state?.levelReady !== true) {
+      if (state?.levelReady === false) {
+        retryPhase = true;
+        showOverlay("A fase não pôde ser carregada.", "Tentar carregar a fase");
+      } else showOverlay("Preparando a entrada na vila…");
+      return;
+    }
+    if (!finished) {
+      finished = true;
+      clearInterval(ticker);
+      window.SCSession.enterLevelOne(character);
+    }
+    return;
+  }
+  if (next !== stage) changeStage(next, time);
+  if (stage === 0) {
+    mapCue(mapSweep, time, 0, 3.25, .26);
+    mapCue(alarm, time, 3.65, 7.85, .31, .18);
+    mapCue(television, time, 7.96, 8.60, .28);
+  } else if (stage === 2) {
+    playAt(perspectiveSound, time, .5 * settings.gain("effects"));
+  } else if (stage === 4) {
+    if (time < 4.5) mapCue(mapSweep, time, .4, 3.5, .19);
+    else mapCue(mapSweep, time, 5.1, 8.4, .29);
+  } else {
+    const [picture, narration, score, sound] = activeMedia;
+    const musicGain = settings.gain("music");
+    const effectGain = settings.gain("effects");
+    const fade = Math.max(0, Math.min(1, time / .65, (timeline[stage] - time) / 2.4));
+    narration.muted = musicGain === 0 && effectGain === 0;
+    playAt(picture, time);
+    playAt(narration, time, .95);
+    playAt(score, time, .16 * musicGain * fade);
+    playAt(sound, time, .50 * effectGain);
+  }
+}
+
+window.addEventListener("message", event => {
+  if (!embedded || event.source !== window.parent || event.data?.survivalChronicles !== "cinematic-state") return;
+  const value = event.data.value;
+  if (value.id !== roundId) return;
+  state = value;
+  waitingMessage();
+  begin();
+  tick();
+});
+for (const target of [window, document]) {
+  target.addEventListener("visibilitychange", tick);
+  target.addEventListener("focus", tick);
+}
+window.addEventListener("sc-audio-state", tick);
+pauseButton.addEventListener("click", () => {
+  if (roundId || startedAt === null) return;
+  pausedAt = performance.now() - startedAt;
+  nodes.forEach(element => element.pause());
+  pauseButton.hidden = true;
+  showOverlay("Cutscene pausada", "Continuar");
+});
+playButton.addEventListener("click", () => {
+  if (retryPhase) {
+    retryPhase = false;
+    state.levelReady = null;
+    showOverlay("Preparando a entrada na vila…");
+    window.SCSession.preloadLevel(true);
+    return;
+  }
+  if (pausedAt !== null) {
+    startedAt = performance.now() - pausedAt;
+    pausedAt = null;
+    overlay.hidden = true;
+    pauseButton.hidden = false;
+    tick();
+    return;
+  }
+  prepare();
+});
+soundButton.addEventListener("click", () => {
+  blocked.clear();
+  soundButton.hidden = true;
+  tick();
+});
+
+if (record) {
+  preparePerspective();
+  prepare();
+} else {
+  showOverlay("A cutscene deste personagem ainda não está disponível.");
+}

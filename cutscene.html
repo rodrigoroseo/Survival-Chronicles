@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="css/ui.css">
   <link rel="stylesheet" href="css/cutscene.css">
   <link rel="stylesheet" href="css/cutscene-perspective.css">
+  <link rel="stylesheet" href="css/cutscene-map.css">
   <script type="module">
     import "./js/cutscene-scenes.js";
     import "./js/audio-settings.js";
@@ -24,6 +25,21 @@
     <audio id="cutscene-music" preload="auto"></audio>
     <audio id="cutscene-effects" preload="auto"></audio>
     <audio id="perspective-sound" src="assets/audio/cutscene/perspectiva.wav" preload="auto"></audio>
+    <section id="cinematic-map" class="cinematic-map" aria-label="Mapa da cidade em quarentena" hidden>
+      <div class="cinematic-signal">
+        <div class="cinematic-map-frame">
+          <img src="src/cutscene/city-map.jpg" width="1672" height="941" alt="Mapa com os quatro sobreviventes e a igreja da vila">
+          <svg class="cinematic-routes" viewBox="0 0 1050 591" aria-hidden="true"></svg>
+        </div>
+        <div class="cinematic-grain" aria-hidden="true"></div>
+        <div class="cinematic-embers" aria-hidden="true"></div>
+        <div class="cinematic-alarm" aria-hidden="true"></div>
+      </div>
+      <div class="cinematic-beam" aria-hidden="true"></div>
+      <div class="cinematic-caption">
+        <strong></strong><p role="status"></p>
+      </div>
+    </section>
     <section class="perspective" id="cutscene-perspective" aria-labelledby="perspective-name" hidden>
       <div class="perspective-screen">
         <div class="perspective-stage">
@@ -54,12 +70,12 @@
           <p id="cutscene-status" role="status">Carregando cutscene…</p>
           <div class="game-dialog-actions">
             <button id="cutscene-play" type="button" hidden>Reproduzir cutscene</button>
-            <button id="cutscene-continue" type="button" hidden>Entrar na Fase 1</button>
           </div>
         </div>
       </div>
     </section>
     <button class="cutscene-pause" id="cutscene-pause" type="button" hidden>Pausar</button>
+    <button class="cutscene-sound" id="cutscene-sound" type="button" hidden>Ativar som</button>
   </main>
 </body>
 </html>

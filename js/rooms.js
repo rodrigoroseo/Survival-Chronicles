@@ -73,9 +73,6 @@ function receive(event) {
       directory = packet.rooms;
       events.dispatchEvent(new Event("directory"));
       break;
-    case "start":
-      if (connected) events.dispatchEvent(new CustomEvent("start", { detail: packet.character }));
-      break;
   }
 }
 
@@ -206,6 +203,17 @@ window.SCRooms = {
   restore,
   leave,
   preview(code) { return request("preview-room", { code }); },
+  async clockOffset() {
+    let best;
+    for (let sample = 0; sample < 3; sample++) {
+      const sent = Date.now();
+      const { serverTime } = await request("clock");
+      const received = Date.now();
+      const trip = received - sent;
+      if (!best || trip < best.trip) best = { trip, offset: serverTime - (sent + received) / 2 };
+    }
+    return best.offset;
+  },
   async enter(action, data, onWaiting) {
     accept(await request(action, data, onWaiting));
   },

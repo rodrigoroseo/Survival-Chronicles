@@ -23,7 +23,7 @@ body::before {
   background:
     linear-gradient(180deg, #0b08097a, #0b080932 22%, #100b0dc2 75%, #0b0809eb),
     radial-gradient(ellipse at 52% 35%, transparent 24%, #0c0809b0 90%),
-    url("../src/lobby/fundo.png") center top / cover;
+    url("../src/lobby/fundo.jpg") center top / cover;
 }
 h1, h2, h3, h4, p, ul, figure { margin: 0; }
 ul { padding: 0; list-style: none; }

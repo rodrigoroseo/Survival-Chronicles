@@ -20,6 +20,7 @@ import "./audio-settings.js";
   let ctx = null, sfx = null, noiseBuf = null;
   let trackIndex = Math.floor(Math.random() * MUSIC_FILES.length);
   const music = new Audio(MUSIC_FILES[trackIndex]);
+  music.preload = "metadata";
   let stopped = false;
   let musicPaused = false;
 
@@ -186,6 +187,16 @@ import "./audio-settings.js";
 
   startMusic();
   window.SCAudio = {
+    prime() {
+      music.preload = "auto";
+      return new Promise(resolve => {
+        if (music.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) resolve();
+        else {
+          music.addEventListener("loadeddata", resolve, { once: true });
+          music.addEventListener("error", resolve, { once: true });
+        }
+      });
+    },
     playUI(action) {
       if (!Object.hasOwn(SOUNDS, action) || action === "inventoryHover" || action === "inventoryClick") return;
       if (action === "hover") play("hover");

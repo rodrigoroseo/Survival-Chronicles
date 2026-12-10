@@ -32,16 +32,16 @@ import "./audio-settings.js";
   let timer = null;
   let blocked = false;
 
-  function loadClip(path) {
+  function loadClip(path, preload = "none") {
     const audio = new Audio();
-    audio.preload = "auto";
+    audio.preload = preload;
     audio.src = path;
     return audio;
   }
 
   function preload() {
     if (clips.size) return;
-    rain = loadClip("assets/audio/camp/rain.m4a");
+    rain = loadClip("assets/audio/camp/rain.m4a", "auto");
     rain.loop = true;
     for (const id of locations) {
       clips.set(id, Array.from({ length: takesByLocation[id] }, (_, index) => ({
@@ -190,7 +190,7 @@ import "./audio-settings.js";
     else scheduleIdle(true);
   }
 
-  window.SCCampSound = { setActive, preview, unlock };
+  window.SCCampSound = { setActive, preview, unlock, preload };
   document.addEventListener("visibilitychange", reconcile);
   window.addEventListener("sc-audio-state", () => {
     const next = settings.gain("effects");

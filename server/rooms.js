@@ -7,6 +7,8 @@ const RECONNECT_WINDOW = 30_000;
 const PING_INTERVAL = 4_000;
 const GAME_CHARACTERS = ["dante", "elisa", "marcos", "julia"];
 const QUEUE_WINDOW = 120_000;
+const CINEMATIC_LOAD_WINDOW = 180_000;
+const CINEMATIC_LEAD = 2600;
 const DEFERRED = Symbol("waiting for admission");
 const BROWSER_COOKIE = "sc_room_browser";
 
@@ -44,6 +46,8 @@ function inProgress(room) {
 function roomState(room, player) {
   return {
     code: room.code, name: room.name, host: room.host, players: roster(room), inProgress: inProgress(room),
+    cinematic: room.cinematic ? { id: room.cinematic.id, startAt: room.cinematic.startAt,
+      loaded: room.cinematic.ready.size, total: [...room.players.values()].filter(member => member.inGame).length } : null,
     settings: { public: room.public, password: Boolean(room.password), waitlist: room.waitlist },
     queue: room.host === player.id ? [...room.queue.values()].map(({ id, name, socket }) => ({ id, name, ping: socket.rtt })) : [],
   };
@@ -116,6 +120,29 @@ export function attachRooms(server) {
     if (room.public) scheduleDirectory();
   }
 
+  function cancelCinematic(room) {
+    const round = room.cinematic;
+    if (!round || round.startAt) return;
+    clearTimeout(round.deadline);
+    room.cinematic = null;
+    for (const member of room.players.values()) member.inGame = false;
+    broadcast(room, { type: "notice", message: "O carregamento de uma das cutscenes expirou. A sala pode tentar novamente." });
+    publish(room);
+  }
+
+  function reconcileCinematic(room) {
+    const round = room.cinematic;
+    if (!round) return;
+    const members = [...room.players.values()].filter(member => member.inGame);
+    if (!members.length) {
+      clearTimeout(round.deadline);
+      room.cinematic = null;
+    } else if (!round.startAt && members.every(member => member.socket && round.ready.has(member.id))) {
+      clearTimeout(round.deadline);
+      round.startAt = Date.now() + CINEMATIC_LEAD;
+    }
+  }
+
   function roomListing(room, socket) {
     const hostPing = room.players.get(room.host)?.ping;
     return {
@@ -162,6 +189,8 @@ export function attachRooms(server) {
   function remove(room, player) {
     clearTimeout(player.expiry);
     room.players.delete(player.id);
+    room.cinematic?.ready.delete(player.id);
+    reconcileCinematic(room);
     if (!room.players.size) {
       rooms.delete(room.code);
       for (const candidate of room.queue.values()) rejectCandidate(candidate, "ROOM_MISSING", "A sala foi encerrada.");
@@ -185,6 +214,7 @@ export function attachRooms(server) {
     player.socket = socket;
     player.ping = socket.rtt;
     socket.membership = { room, player };
+    reconcileCinematic(room);
     if (socket.probeAt === undefined) ping(socket);
     publish(room, socket);
     return { playerId: player.id, token: player.token, room: roomState(room, player), chat: room.chat };
@@ -215,6 +245,7 @@ export function attachRooms(server) {
   function dispatch(socket, { action, data, id }) {
     const membership = socket.membership;
     const fields = data && typeof data === "object" ? data : {};
+    if (action === "clock") return { serverTime: Date.now() };
     if (action === "watch-public") {
       socket.watching = true;
       directoryFor(socket);
@@ -367,9 +398,23 @@ export function attachRooms(server) {
       case "return":
         if (player.inGame) {
           player.inGame = false;
+          room.cinematic?.ready.delete(player.id);
+          reconcileCinematic(room);
           publish(room);
         }
         break;
+      case "cinematic-ready": {
+        const round = room.cinematic;
+        if (!round || fields.roundId !== round.id || !player.inGame) {
+          throw new RoomError("INVALID_ROUND", "Este carregamento não pertence à partida atual.");
+        }
+        if (!round.ready.has(player.id)) {
+          round.ready.add(player.id);
+          reconcileCinematic(room);
+          publish(room);
+        }
+        break;
+      }
       case "start": {
         if (inProgress(room)) throw new RoomError("ROOM_STARTED", "A partida já começou.");
         const guests = [...room.players.values()].filter((member) => member !== player);
@@ -379,10 +424,12 @@ export function attachRooms(server) {
         const characters = [...room.players.values()].map((member) => member.character);
         if (new Set(characters).size !== characters.length) throw new RoomError("CHARACTER_TAKEN", "Escolham personagens diferentes antes de iniciar.");
         for (const candidate of room.queue.values()) rejectCandidate(candidate, "ROOM_STARTED", "A partida começou antes da aprovação.");
+        room.cinematic = { id: randomUUID(), startAt: null, ready: new Set(),
+          deadline: setTimeout(() => cancelCinematic(room), CINEMATIC_LOAD_WINDOW) };
+        room.cinematic.deadline.unref();
         for (const member of room.players.values()) {
           member.ready = false;
           member.inGame = true;
-          send(member.socket, { type: "start", character: member.character });
         }
         publish(room);
         break;
@@ -446,6 +493,7 @@ export function attachRooms(server) {
       player.socket = null;
       player.ping = null;
       player.ready = false;
+      if (room.cinematic && !room.cinematic.startAt) room.cinematic.ready.delete(player.id);
       player.expiry = setTimeout(() => remove(room, player), RECONNECT_WINDOW);
       publish(room);
     });

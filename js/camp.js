@@ -1,3 +1,5 @@
+import { canvasDensity, lowPower } from "./render-budget.js";
+
 (function () {
   "use strict";
 
@@ -107,6 +109,8 @@
   if (!mid || !near) return;
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let frameVisible = !new URLSearchParams(location.search).has("preload");
+  if (lowPower) document.documentElement.classList.add("camp-lightweight");
   const random = (min, max) => min + Math.random() * (max - min);
   const weather = window.createCampWeather(mid, near, mapWidth, mapHeight, random);
   const crew = window.createCampCrew(mid, weather.weldPhase, () => {
@@ -185,10 +189,10 @@
     return { lifetime, age: initial ? random(0, lifetime) : 0, x: x + random(-15, 18), y, radius: random(2.2, 6), drift: random(-75, 14), rise: random(36, 91) };
   }
 
-  const mist = Array.from({ length: 19 }, () => groundMist(true));
-  const puffs = Array.from({ length: 15 }, () => smokePuff(true));
-  const sparks = Array.from({ length: 73 }, () => spark(true));
-  const motes = Array.from({ length: 45 }, () => ({
+  const mist = Array.from({ length: lowPower ? 10 : 19 }, () => groundMist(true));
+  const puffs = Array.from({ length: lowPower ? 8 : 15 }, () => smokePuff(true));
+  const sparks = Array.from({ length: lowPower ? 31 : 73 }, () => spark(true));
+  const motes = Array.from({ length: lowPower ? 20 : 45 }, () => ({
     x: random(0, mapWidth), y: random(65, mapHeight), speed: random(8, 25), size: random(.6, 1.8),
   }));
   let clock = 0;
@@ -340,9 +344,10 @@
   }
 
   function resize() {
+    if (!frameVisible) return;
     const bounds = midground.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5, 2560 / bounds.width);
+    const dpr = canvasDensity(bounds.width, 2240, 1.35);
     for (const [canvas, ctx] of [[midground, mid], [foreground, near]]) {
       canvas.width = Math.round(bounds.width * dpr);
       canvas.height = Math.round(bounds.height * dpr);
@@ -352,16 +357,17 @@
   }
 
   function render(now) {
+    frame = window.requestAnimationFrame(render);
+    if (lastFrame !== null && now - lastFrame < (lowPower ? 31 : 15)) return;
     const delta = lastFrame === null ? 0 : Math.min((now - lastFrame) / 1000, .05);
     lastFrame = now;
     clock += delta;
     moveView(delta);
     paint(delta);
-    frame = window.requestAnimationFrame(render);
   }
 
   function syncMotion() {
-    if (!document.hidden && !reducedMotion.matches) {
+    if (frameVisible && !document.hidden && !reducedMotion.matches) {
       if (frame === null) frame = window.requestAnimationFrame(render);
       return;
     }
@@ -369,12 +375,19 @@
     frame = null;
     lastFrame = null;
     near.clearRect(0, 0, mapWidth, mapHeight);
-    if (!document.hidden) paint(0);
+    if (frameVisible && !document.hidden) paint(0);
   }
 
   resize();
   syncMotion();
   new ResizeObserver(resize).observe(midground);
   document.addEventListener("visibilitychange", syncMotion);
+  window.addEventListener("sc-frame-visibility", ({ detail }) => {
+    frameVisible = detail;
+    if (detail) resize();
+    syncMotion();
+  });
   reducedMotion.addEventListener("change", syncMotion);
+  Promise.allSettled([document.querySelector(".camp-base").decode(), crew.assetsReady])
+    .then(() => window.SCSession.stageReady("camp"));
 })();

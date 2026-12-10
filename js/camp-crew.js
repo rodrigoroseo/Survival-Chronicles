@@ -313,6 +313,7 @@
     }
 
     return {
+      assetsReady: Promise.allSettled([pistol, ...crew.flatMap(actor => [actor.body, actor.arm])].map(image => image.decode())),
       draw(time, lighting) {
         for (const actor of crew) drawActor(actor, time, lighting[actor.station].level);
         drawBenchDetails(time, lighting.pesquisa.level);

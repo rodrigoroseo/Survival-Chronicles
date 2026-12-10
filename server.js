@@ -24,8 +24,8 @@ if (dev) {
   }
   app.use(express.static(directory("./dist")));
   // Mídia escolhida durante o jogo continua acessível pelos caminhos dos arquivos originais.
-  app.use("/src", express.static(directory("./src"), { index: false }));
-  app.use("/assets", express.static(directory("./assets"), { index: false }));
+  app.use("/src", express.static(directory("./src"), { index: false, maxAge: "1h" }));
+  app.use("/assets", express.static(directory("./assets"), { index: false, maxAge: "1h" }));
 }
 
 attachRooms(server);

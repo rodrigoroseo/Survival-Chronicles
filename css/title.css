@@ -42,7 +42,7 @@ a { color: inherit; text-decoration: none; }
 .bg {
   position: absolute;
   inset: 0;
-  background: url("../src/fundo%20tela%20inicial.png") center 22% / cover no-repeat;
+  background: url("../src/fundo%20tela%20inicial.jpg") center 22% / cover no-repeat;
   animation: bg-breathe 24s ease-in-out infinite alternate;
 }
 @keyframes bg-breathe {
@@ -432,3 +432,25 @@ button:focus-visible, .see-all:focus-visible {
   .bg { animation: none; }
   .btn, .link, .join, .see-all { transition: none; }
 }
+.game-loader {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: #e7d1bb;
+  background: radial-gradient(ellipse at 50% 52%, #271919, #0a080a 66%);
+  font-family: Cinzel, Georgia, serif;
+}
+.game-loader[hidden] { display: none; }
+.game-loader strong { font-size: clamp(1.25rem, 4vw, 2.3rem); font-weight: 700; }
+.game-loader p { margin: .75rem 0; font-size: .84rem; letter-spacing: .08em; }
+.game-loader i {
+  display: block;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #92413a, #dc9e6e, #92413a, transparent) center / 43% 100% no-repeat, #55322c;
+  animation: game-loader-scan 1.35s ease-in-out infinite alternate;
+}
+@keyframes game-loader-scan { from { background-position: left center; } to { background-position: right center; } }
+@media (prefers-reduced-motion: reduce) { .game-loader i { animation: none; } }

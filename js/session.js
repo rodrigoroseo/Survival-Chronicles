@@ -1,6 +1,7 @@
 import "./audio-settings.js";
 import "./cutscene-scenes.js";
 import "./rooms.js";
+import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
 
 (function () {
   "use strict";
@@ -12,6 +13,7 @@ import "./rooms.js";
   let cutsceneView = document.getElementById("cutscene-view");
   let levelOneView = document.getElementById("level-1-view");
   const titleScreen = document.getElementById("title-screen");
+  const loader = document.getElementById("game-loader");
   const backLink = document.getElementById("back-to-title");
   const campLink = document.getElementById("go-to-camp");
   const audioSettings = window.SCAudioSettings;
@@ -27,6 +29,12 @@ import "./rooms.js";
   let leaving = false;
   let notice;
   let noticeTimer;
+  let booting = Boolean(loader);
+  let lobbyReady = false;
+  let campReady = false;
+  let lobbyWaitUntil = 0;
+  let levelReady = null;
+  let openingRound;
   try { autoFullscreen = sessionStorage.getItem("sc_fullscreen") !== "off"; } catch {}
 
   function send(target, action, value) {
@@ -41,6 +49,7 @@ import "./rooms.js";
   }
 
   function setFullscreenState(state) {
+    const changed = fullscreen !== state.active || fullscreenNative !== state.native;
     fullscreen = state.active;
     fullscreenNative = state.native;
     const label = state.native ? "Sair da tela cheia do navegador (F11)"
@@ -50,6 +59,7 @@ import "./rooms.js";
     fullscreenButton.setAttribute("aria-pressed", String(state.active));
     fullscreenButton.setAttribute("aria-busy", String(state.busy));
     document.documentElement.classList.toggle("is-fullscreen", state.active);
+    if (changed) window.dispatchEvent(new Event("sc-fullscreen-change"));
   }
 
   function syncFullscreen() {
@@ -183,6 +193,39 @@ import "./rooms.js";
     return empty;
   }
 
+  function updateLoader() {
+    if (!loader) return;
+    const lobbyWaiting = location.hash === "#lobby" && (!lobbyReady || !campReady) && Date.now() < lobbyWaitUntil;
+    const campWaiting = location.hash === "#camp" && !campReady;
+    const reconnecting = location.hash.startsWith("#cutscene/") && !openingRound;
+    loader.hidden = !booting && !lobbyWaiting && !campWaiting && !reconnecting;
+    loader.querySelector("p").textContent = booting ? "Preparando o jogo…"
+      : reconnecting ? "Reconectando à sala…" : campWaiting ? "Preparando o acampamento…" : "Preparando o lobby e o acampamento…";
+  }
+
+  function prepareCamp() {
+    if (!campView || campView.hasAttribute("src")) return;
+    campReady = false;
+    campView.src = "camp.html?embedded=1&preload=1";
+    window.SCCampSound?.preload();
+  }
+
+  function prepareLevel(character, retry = false) {
+    if (!levelOneView || !cutscenePath(character)) return;
+    if (retry) levelOneView = clearFrame(levelOneView);
+    if (levelOneView.hasAttribute("src")) return;
+    levelReady = null;
+    levelOneView.src = `level-1.html?embedded=1&preload=1&character=${encodeURIComponent(character)}`;
+  }
+
+  function warmCommonScene() {
+    loadScene(window.SCCutsceneIntro, "low").catch(() => {});
+  }
+
+  function notifyView(view, visible) {
+    if (view?.hasAttribute("src")) send(view.contentWindow, "frame-visibility", visible);
+  }
+
   function cutscenePath(character) {
     const scenes = window.SCCutscene;
     if (!scenes || typeof character !== "string" || !Object.hasOwn(scenes, character) || !scenes[character].video) return null;
@@ -213,72 +256,151 @@ import "./rooms.js";
     if (inLevel) {
       campView = clearFrame(campView);
       cutsceneView = clearFrame(cutsceneView);
+      if (openingRound) {
+        releaseScene(window.SCCutsceneIntro);
+        releaseScene(window.SCCutscene[openingRound.character]);
+      }
       if (!levelOneView.hasAttribute("src")) {
         const character = history.state?.levelCharacter;
         levelOneView.src = "level-1.html?embedded=1" + (cutscenePath(character) ? `&character=${encodeURIComponent(character)}` : "");
       }
+      notifyView(levelOneView, true);
+      send(levelOneView.contentWindow, "audio-state", audioSettings.get());
       syncFullscreen();
       levelOneView.focus();
+      updateLoader();
       return;
     }
-    levelOneView = clearFrame(levelOneView);
     if (cutscene) {
+      if (!openingRound) {
+        updateLoader();
+        return;
+      }
       campView = clearFrame(campView);
-      const src = cutscene + "&embedded=1";
+      campReady = false;
+      const src = cutscene + "&embedded=1" + (openingRound ? `&round=${encodeURIComponent(openingRound.id)}` : "");
       if (cutsceneView.getAttribute("src") !== src) cutsceneView.src = src;
       syncFullscreen();
       cutsceneView.focus();
+      updateLoader();
       return;
     }
+    levelOneView = clearFrame(levelOneView);
+    levelReady = null;
     cutsceneView = clearFrame(cutsceneView);
     if (inCamp) {
-      if (!campView.hasAttribute("src")) campView.src = "camp.html?embedded=1";
+      prepareCamp();
+      notifyView(campView, true);
       campView.focus();
+      updateLoader();
+      return;
+    }
+    if (inLobby) {
+      if (!lobbyView.hasAttribute("src")) {
+        lobbyReady = false;
+        lobbyView.src = "lobby.html?embedded=1";
+      }
+      if (!campView.hasAttribute("src")) {
+        lobbyWaitUntil = Date.now() + 2500;
+        setTimeout(updateLoader, 2520);
+        prepareCamp();
+      }
+      if (!lobbyWasVisible) setTimeout(() => { if (location.hash === "#lobby") warmCommonScene(); }, 350);
+      notifyView(campView, false);
+      syncFullscreen();
+      lobbyView.focus();
+      updateLoader();
       return;
     }
     campView = clearFrame(campView);
-    if (inLobby) {
-      if (!lobbyView.hasAttribute("src")) lobbyView.src = "lobby.html?embedded=1";
-      syncFullscreen();
-      lobbyView.focus();
-      return;
-    }
+    campReady = false;
     lobbyView = clearFrame(lobbyView);
+    releaseScene(window.SCCutsceneIntro);
+    if (openingRound) releaseScene(window.SCCutscene[openingRound.character]);
+    updateLoader();
     window.dispatchEvent(new Event("sc-title-shown"));
     document.getElementById("btn-create").focus({ preventScroll: true });
   }
 
   function returnToLobby() {
-    if (location.hash === "#lobby" && rooms.connected && rooms.room?.players.some((player) => player.id === rooms.playerId && player.inGame)) {
+    if (location.hash === "#lobby" && rooms.connected && openingRound
+      && rooms.room?.players.some(player => player.id === rooms.playerId && player.inGame)) {
+      releaseScene(window.SCCutscene[openingRound.character]);
+      openingRound = null;
       rooms.action("return").catch(() => {});
     }
   }
 
+  function sendCinematic() {
+    if (!openingRound || cutsceneView?.hidden || !cutsceneView?.contentWindow) return;
+    const round = rooms.room?.cinematic;
+    if (round?.id !== openingRound.id) return;
+    const startsAt = round.startAt && openingRound.offset !== undefined ? round.startAt - openingRound.offset : null;
+    send(cutsceneView.contentWindow, "cinematic-state", { ...round, startsAt, levelReady });
+  }
+
+  function reportReady() {
+    const round = openingRound;
+    if (!round?.loaded || round.reported || !rooms.connected || rooms.room?.cinematic?.startAt) return;
+    round.reported = true;
+    rooms.action("cinematic-ready", { roundId: round.id }).catch(() => {
+      round.reported = false;
+      if (openingRound === round && rooms.connected) setTimeout(reportReady, 750);
+    });
+  }
+
+  function syncCinematic() {
+    if (!rooms.connected) {
+      if (openingRound) openingRound.reported = false;
+      return;
+    }
+    const round = rooms.room?.cinematic;
+    const player = rooms.room?.players.find(member => member.id === rooms.playerId);
+    if (!round || !player?.inGame) {
+      if (location.hash.startsWith("#cutscene/")) {
+        if (openingRound) releaseScene(window.SCCutscene[openingRound.character]);
+        history.replaceState(null, "", "#lobby");
+        showCurrentScreen();
+      }
+      openingRound = null;
+      return;
+    }
+    if (!openingRound && location.hash !== "#level-1" && cutscenePath(player.character)) {
+      const next = openingRound = { id: round.id, character: player.character };
+      const hash = "#cutscene/" + player.character;
+      if (location.hash === "#lobby") history.pushState({ fromLobby: true }, "", hash);
+      else history.replaceState({ fromLobby: true }, "", hash);
+      showCurrentScreen();
+      rooms.clockOffset().then(offset => { next.offset = offset; }, () => { next.offset = 0; })
+        .then(sendCinematic);
+    }
+    sendCinematic();
+    reportReady();
+  }
+
   if (lobbyView) {
     rooms.events.addEventListener("notice", ({ detail }) => showNotice(detail));
-    rooms.events.addEventListener("change", returnToLobby);
+    rooms.events.addEventListener("change", syncCinematic);
     rooms.events.addEventListener("lost", (event) => {
       history.replaceState(null, "", "#title");
       showCurrentScreen();
       showNotice(event.detail);
     });
-    rooms.events.addEventListener("start", ({ detail }) => {
-      if (!cutscenePath(detail)) return;
-      const hash = "#cutscene/" + detail;
-      if (location.hash === "#camp") history.replaceState({ fromLobby: true }, "", hash);
-      else if (location.hash === "#lobby") history.pushState({ fromLobby: true }, "", hash);
-      else return;
-      showCurrentScreen();
-    });
     function routeChanged() {
       showCurrentScreen();
       returnToLobby();
+      if (!openingRound && location.hash.startsWith("#cutscene/")) syncCinematic();
     }
     window.addEventListener("popstate", routeChanged);
     window.addEventListener("hashchange", routeChanged);
     document.addEventListener("DOMContentLoaded", () => {
       showCurrentScreen();
       rooms.restore();
+      Promise.race([warmLobbyEntrance(), new Promise(resolve => setTimeout(resolve, 1900))]).finally(() => {
+        booting = false;
+        updateLoader();
+        window.dispatchEvent(new CustomEvent("sc-frame-visibility", { detail: true }));
+      });
     }, { once: true });
   }
 
@@ -290,12 +412,33 @@ import "./rooms.js";
       if (message?.survivalChronicles === "audio-state") audioSettings.update(message.value, false);
       if (message?.survivalChronicles === "frame-visibility") window.dispatchEvent(new CustomEvent("sc-frame-visibility", { detail: message.value }));
     }
+    if (message?.survivalChronicles === "stage-ready" && message.value) {
+      if (event.source === campView?.contentWindow && message.value.kind === "camp") campReady = true;
+      if (event.source === lobbyView?.contentWindow && message.value.kind === "lobby") lobbyReady = true;
+      if (event.source === levelOneView?.contentWindow && message.value.kind === "level") {
+        levelReady = message.value.success;
+        sendCinematic();
+      }
+      updateLoader();
+      return;
+    }
     const view = activeView();
     if (!view || event.source !== view.contentWindow || !message) return;
     switch (message.survivalChronicles) {
       case "mounted":
         syncFullscreen();
+        notifyView(view, true);
         send(view.contentWindow, "audio-state", audioSettings.get());
+        if (view === cutsceneView) sendCinematic();
+        break;
+      case "cinematic-loaded":
+        if (view === cutsceneView && openingRound?.id === message.value) {
+          openingRound.loaded = true;
+          reportReady();
+        }
+        break;
+      case "preload-level":
+        if (view === cutsceneView && openingRound) prepareLevel(openingRound.character, message.value === "retry");
         break;
       case "toggle-fullscreen":
         toggleFullscreen();
@@ -332,7 +475,9 @@ import "./rooms.js";
         break;
       case "back": {
         const fromSideScreen = view === campView || view === cutsceneView || view === levelOneView;
-        if (fromSideScreen && history.state?.fromLobby) history.back();
+        if ((view === cutsceneView || view === levelOneView) && rooms.room?.cinematic) {
+          returnToLobbyAfterGame();
+        } else if (fromSideScreen && history.state?.fromLobby) history.back();
         else if (fromSideScreen) {
           history.replaceState(null, "", "#lobby");
           showCurrentScreen();
@@ -347,12 +492,28 @@ import "./rooms.js";
     }
   });
 
+  function returnToLobbyAfterGame() {
+    history.replaceState(null, "", "#lobby");
+    returnToLobby();
+    showCurrentScreen();
+  }
+
   function updateAudio(changes) {
     audioSettings.update(changes);
     if (embedded) send(window.parent, "audio-setting", changes);
   }
 
   window.SCSession = {
+    sceneMedia: loadScene,
+    stageReady(kind, success = true) {
+      if (embedded) send(window.parent, "stage-ready", { kind, success });
+    },
+    cinematicLoaded(roundId) {
+      if (embedded) send(window.parent, "cinematic-loaded", roundId);
+    },
+    preloadLevel(retry = false) {
+      if (embedded) send(window.parent, "preload-level", retry ? "retry" : null);
+    },
     enterLevelOne(character) {
       if (embedded) send(window.parent, "level-1");
       else {

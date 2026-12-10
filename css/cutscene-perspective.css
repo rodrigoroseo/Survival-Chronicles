@@ -22,7 +22,7 @@
   background:
     radial-gradient(ellipse at 62% 46%, transparent 2%, #060506b3 66%, #060506 99%),
     linear-gradient(90deg, #100a0bd9, #100a0bbd 51%, #1710138c 73%, #100a0be0),
-    url("../src/lobby/fundo.png") center 48% / cover;
+    url("../src/lobby/fundo.jpg") center 48% / cover;
   animation: perspective-screen 3700ms linear both;
 }
 
