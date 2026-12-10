@@ -10,12 +10,23 @@ html, body {
   --level-edge: clamp(.65rem, 2.1vw, 2rem);
   --level-title-row: 2.2rem;
   position: relative;
+  isolation: isolate;
   width: 100%;
   height: 100%;
   overflow: hidden;
   background: #09090e;
   color: #ead6c3;
   font: 16px/1.2 Georgia, serif;
+}
+
+.level::before {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: clamp(7rem, 23vh, 13rem);
+  background: linear-gradient(#100b10b0, transparent);
+  pointer-events: none;
+  content: "";
 }
 
 #level-scene { display: block; width: 100%; height: 100%; opacity: 0; }
@@ -88,7 +99,6 @@ html, body {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: start;
   padding: var(--level-edge);
-  background: linear-gradient(#100b10b0, transparent);
   text-shadow: 0 2px 6px #060306;
   pointer-events: none;
 }
@@ -154,11 +164,12 @@ html, body {
   top: calc(100% + .65rem);
   left: 0;
   box-sizing: border-box;
-  width: 100%;
-  max-width: none;
+  width: var(--case-viewport-width, 100%);
+  max-width: var(--case-viewport-width, 19.5rem);
   margin: 0;
-  transform: translate(var(--case-x, 0px), var(--case-y, 0px)) scale(.8);
-  transform-origin: top center;
+  font-size: var(--lobby-ui-size);
+  transform: translate(var(--case-x, 0px), var(--case-y, 0px)) scale(var(--case-viewport-scale, 1));
+  transform-origin: top left;
   pointer-events: auto;
   touch-action: none;
   cursor: grab;

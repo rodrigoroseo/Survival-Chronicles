@@ -916,8 +916,9 @@ function bindControls() {
 }
 
 async function start() {
-  const [playerArt, far, near, atlas, dividerAtlas, ...images] = await Promise.all([
+  const [playerArt, signs, far, near, atlas, dividerAtlas, ...images] = await Promise.all([
     createLevelPlayer(loadImage),
+    createLevelSigns(gameplayParts[0], loadImage),
     ...[farArt, nearArt, foregroundArt, dividerArt, ...gameplayParts.map(({ src }) => src)].map(loadImage),
   ]);
   const sprites = Object.fromEntries(Object.entries(frames).map(([name, bounds]) => [name, cutSprite(atlas, bounds)]));
@@ -971,7 +972,7 @@ async function start() {
     });
   artwork = { far: farNight, near: nearNight, nearAnimation: wind.create(nearNight, "near"), sprites,
     gameplay: gameplay.toReversed(), dividers, lighting, weather: createLevelWeather(), sky: createLevelSky(farNight), playerArt,
-    door, signs: createLevelSigns(gameplayParts[0]) };
+    door, signs };
   new ResizeObserver(resize).observe(canvas);
   resize();
   status.hidden = true;

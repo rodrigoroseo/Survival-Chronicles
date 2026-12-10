@@ -3,7 +3,7 @@
   --hud-muted: #bca58d;
   --hud-corner: polygon(8px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
   position: absolute;
-  z-index: 1;
+  z-index: 2;
   inset: 0;
   color: var(--hud-ink);
   pointer-events: none;
@@ -44,6 +44,7 @@
 }
 
 .level-hud-vitals {
+  --hud-muted: #e2ccb2;
   position: absolute;
   top: var(--level-edge);
   left: var(--level-edge);
@@ -51,6 +52,7 @@
   grid-template-columns: clamp(4.65rem, 8vw, 6.1rem) minmax(0, 1fr);
   align-items: end;
   width: min(clamp(18rem, 32vw, 25rem), calc(100vw - 2 * var(--level-edge)));
+  color: #fff0da;
 }
 
 .hud-portrait {
@@ -71,7 +73,7 @@
   clip-path: var(--hud-corner);
   object-fit: cover;
   object-position: center 40%;
-  filter: saturate(.77) contrast(1.08);
+  filter: brightness(1.12) saturate(.82) contrast(1.04);
   mask-image: linear-gradient(#000 68%, #0009 84%, transparent);
 }
 
@@ -91,6 +93,13 @@
   padding: .52rem .85rem .58rem 1.37rem;
 }
 
+.hud-vitals-plate::after {
+  background:
+    linear-gradient(151deg, #3b2d27e0, #241c1cf0 55%, #181216f6),
+    url("../src/title-button-join.png") center / cover,
+    #241a1a;
+}
+
 .hud-vitals-plate h2 {
   margin: 0 0 .35rem;
   padding: 0 0 .31rem;
@@ -100,8 +109,8 @@
 }
 
 .hud-meter {
-  --metal: #9aab79;
-  --patina: #48563b;
+  --metal: #bdcc98;
+  --patina: #60724b;
   --row: 6px;
   display: grid;
   grid-template-columns: 12px 4.18rem minmax(1rem, 1fr) 2.25rem;
@@ -157,9 +166,9 @@
 }
 
 .hud-meter[data-vital="health"] { --row: 9px; }
-.hud-meter[data-vital="stamina"] { --metal: #ccb483; --patina: #7a613e; }
-.hud-meter[data-vital="armor"] { --metal: #a2aeb2; --patina: #525f6a; }
-.hud-meter[data-vital="infection"] { --metal: #c4987a; --patina: #773b35; }
+.hud-meter[data-vital="stamina"] { --metal: #e7cc97; --patina: #947149; }
+.hud-meter[data-vital="armor"] { --metal: #c1ced1; --patina: #647483; }
+.hud-meter[data-vital="infection"] { --metal: #e3b491; --patina: #854a40; }
 .hud-meter[data-alert="true"] { --metal: #f19a84; --patina: #93372d; }
 
 .level-hud-loadout {

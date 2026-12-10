@@ -4,7 +4,7 @@
   --muted: #b5a094;
   --edge: #7a6455;
   --red: #ee7262;
-  font: clamp(13px, 1.15vw, 20px)/1.24 Georgia, "Times New Roman", serif;
+  font: var(--lobby-ui-size)/1.24 Georgia, "Times New Roman", serif;
 }
 
 * { box-sizing: border-box; }
@@ -313,7 +313,6 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
   .player img, .empty-slot > span { width: 2.8rem; }
 }
 @media (max-width: 660px) {
-  :root { font-size: 14px; }
   .lobby { padding: 1rem; }
   .lobby-header { flex-wrap: wrap; align-items: center; gap: .55rem; margin-bottom: .85rem; }
   .lobby-heading { flex-basis: calc(100% - 4rem); }

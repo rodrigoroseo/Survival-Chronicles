@@ -1,3 +1,6 @@
+import leftMouseIcon from "../assets/icons/mouse-left.svg";
+import rightMouseIcon from "../assets/icons/mouse-right.svg";
+
 const entranceSigns = [
   {
     x: 335, y: 507, width: 145, material: "wood", tilt: -.017,
@@ -49,26 +52,7 @@ function keyStamp(ctx, label, x, y) {
   return width + 5;
 }
 
-function mouseStamp(ctx, button, x, y) {
-  const shape = new Path2D();
-  shape.roundRect(x + 2, y - 10, 14, 20, 5);
-  ctx.save();
-  ctx.clip(shape);
-  ctx.fillStyle = "#ead0a1";
-  ctx.fillRect(x + (button === "left" ? 2 : 9), y - 10, 7, 8);
-  ctx.restore();
-  ctx.strokeStyle = "#c8ac84";
-  ctx.lineWidth = 1.05;
-  ctx.stroke(shape);
-  ctx.beginPath();
-  ctx.moveTo(x + 2, y - 2);
-  ctx.lineTo(x + 16, y - 2);
-  ctx.moveTo(x + 9, y - 10);
-  ctx.lineTo(x + 9, y - 2);
-  ctx.stroke();
-}
-
-function paintSign({ width, material, instructions }) {
+function paintSign({ width, material, instructions }, mouseIcons) {
   const wood = material === "wood";
   const rowHeight = wood ? 25 : instructions.some(row => row.hint) ? 36 : 29;
   const height = rowHeight * instructions.length + 14;
@@ -121,7 +105,7 @@ function paintSign({ width, material, instructions }) {
     }
     let x = 16;
     for (const key of keys ?? []) x += keyStamp(ctx, key, x, y);
-    if (mouse) mouseStamp(ctx, mouse, x, y);
+    if (mouse) ctx.drawImage(mouseIcons[mouse], x + 1, y - 11, 16, 22);
     ctx.font = wood ? "700 17px Georgia, serif" : "700 14px Georgia, serif";
     ctx.fillStyle = "#eed7ad";
     const textX = wood ? 64 : 45;
@@ -151,9 +135,10 @@ function paintSign({ width, material, instructions }) {
   return { board, width, height };
 }
 
-export function createLevelSigns(part) {
+export async function createLevelSigns(part, loadImage) {
+  const [left, right] = await Promise.all([loadImage(leftMouseIcon), loadImage(rightMouseIcon)]);
   return entranceSigns.map(sign => {
-    const { board, width, height } = paintSign(sign);
+    const { board, width, height } = paintSign(sign, { left, right });
     return {
       board, x: part.x + sign.x * part.scale, y: part.y + sign.y * part.scale,
       width: width * part.scale, height: height * part.scale, tilt: sign.tilt,

@@ -1,3 +1,5 @@
+import { sizeCaseLikeLobby } from "./inventory-size.js";
+
 export function bindLevelCaseDrag(element) {
   const handleHeight = 21;
   let offsetX = 0;
@@ -33,9 +35,11 @@ export function bindLevelCaseDrag(element) {
     if (element.hasPointerCapture(id)) element.releasePointerCapture(id);
   }
   element.addEventListener("lostpointercapture", stop);
-  window.addEventListener("resize", () => place(offsetX, offsetY));
-  return {
-    stop,
-    fit: () => place(offsetX, offsetY),
-  };
+  function fit() {
+    if (element.hidden) return;
+    sizeCaseLikeLobby(element);
+    place(offsetX, offsetY);
+  }
+  window.addEventListener("resize", fit);
+  return { stop, fit };
 }

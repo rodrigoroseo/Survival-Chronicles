@@ -91,7 +91,9 @@ export function createLevelVision() {
         const exposed = visionCoverage(cone, forward, lateral);
         const nearX = ((scaleX * (col + .5) - playerX) / 73) ** 2;
         const relief = .32 * (1 - smooth(.12, 1, nearX + nearY));
-        tintPixels[pixel] = shadow * (1 - visionLight(cone, forward, lateral, exposed)) * (1 - relief);
+        const baseShade = shadow * (1 - visionLight(cone, forward, lateral, exposed));
+        const peripheralShade = (255 - baseShade) * .48 * (1 - exposed);
+        tintPixels[pixel] = (baseShade + peripheralShade) * (1 - relief);
         if (hasActors) visiblePixels[pixel] = 255 * smooth(.02, .70, exposed);
         forward += advance;
         lateral += cross;

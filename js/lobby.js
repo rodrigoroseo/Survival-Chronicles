@@ -1,5 +1,6 @@
 import { PLAYER_LIMIT, pingLevel } from "../shared/rooms.js";
 import { addRoomOptions } from "./lobby-room-options.js";
+import { rememberLobbyCaseSize } from "./inventory-size.js";
 import "./cutscene-scenes.js";
 import "./lobby-inventory.js";
 
@@ -53,6 +54,7 @@ function initializeLobby() {
     const viewport = document.documentElement;
     const scale = Math.min(1, viewport.clientWidth / screen.scrollWidth, viewport.clientHeight / screen.scrollHeight);
     screen.style.setProperty("--lobby-scale", scale);
+    rememberLobbyCaseSize(inventory, scale);
   }
 
   function displayCharacter(id) {

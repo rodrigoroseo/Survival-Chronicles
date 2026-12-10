@@ -91,6 +91,13 @@ dialog.game-dialog.level-shortcuts { width: min(46rem, calc(100vw - 1.5rem)); }
 }
 .level-shortcuts-grid dt { color: #f1d4ac; font-size: .71rem; }
 .level-shortcuts-grid dd { margin: 0; color: #ded1c0; }
+.shortcut-mouse, .shortcut-pointer {
+  display: inline-block;
+  width: .92rem;
+  height: 1.18rem;
+  vertical-align: middle;
+}
+.shortcut-pointer { fill: #ead0a1; stroke: #c8ac84; stroke-width: 1.1; stroke-linejoin: round; }
 .level-shortcuts-grid kbd {
   display: inline-block;
   min-width: .85rem;
