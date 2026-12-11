@@ -260,6 +260,11 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
       return [...members.values()].filter(remote => remote.seen && remote.inside === inside && remote.heardAt > limit)
         .map(remote => remote.actor);
     },
+    voiceTargets() {
+      const limit = performance.now() - staleAfter;
+      return [...members.values()].filter(remote => remote.seen && remote.heardAt > limit)
+        .map(remote => ({ id: remote.id, name: remote.name, character: remote.character, x: remote.player.x, inside: remote.inside }));
+    },
     get active() { return members.size > 0; },
   };
 }

@@ -77,6 +77,19 @@
           <li class="hud-slot hud-plate" data-slot="grenade"><img alt=""><b></b><span>Granada</span></li>
         </ul>
       </section>
+      <section id="level-radio" class="level-hud-radio" aria-label="Comunicação via rádio" aria-live="polite" hidden>
+        <div class="hud-radio-speaker">
+          <strong class="hud-radio-name" data-radio-name></strong>
+          <div class="hud-radio-portrait hud-plate">
+            <img data-radio-portrait alt="">
+            <span class="hud-radio-extra" data-radio-extra hidden></span>
+          </div>
+        </div>
+        <figure class="hud-radio-unit">
+          <img alt="Rádio portátil">
+          <i class="hud-radio-led" aria-hidden="true"></i>
+        </figure>
+      </section>
     </aside>
     <header class="level-toolbar">
       <h1 id="level-title">Village Survivors</h1>
@@ -92,7 +105,7 @@
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m10 6-6 6 6 6m-6-6h16"/></svg>
             <span>Voltar</span>
           </a>
-          <button class="game-icon" type="button" data-audio-options aria-label="Configurações" title="Configurações (P)" aria-keyshortcuts="P" data-game-shortcut="P">
+          <button class="game-icon" type="button" data-audio-options aria-label="Opções" title="Opções (P)" aria-keyshortcuts="P" data-game-shortcut="P">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m10 3-.7 2.5-1.5.9-2.5-.7-1.9 3.2 1.9 1.8v1.7L3.4 14l1.9 3.2 2.5-.7 1.5.9.7 2.6h3.8l.6-2.6 1.5-.9 2.6.7 1.9-3.2-1.9-1.6v-1.7L20.4 9l-1.9-3.3-2.5.7-1.5-.9-.7-2.5z"/><circle cx="12" cy="11.5" r="3.1"/></svg>
           </button>
           <button class="game-icon" type="button" aria-label="Atalhos" title="Atalhos (H)" aria-keyshortcuts="H" data-game-shortcut="H" aria-haspopup="dialog" aria-controls="level-shortcuts">
@@ -116,7 +129,7 @@
       Toque E para trocar a erva ou segure para usar. Toque Q para trocar a granada ou segure para preparar.
       Com Q pressionado, o botão esquerdo arremessa a granada. Solte Q para cancelar.
       Tab abre a maleta. Arraste-a pela borda metálica. Use as teclas de 0 a 9 sobre uma arma na maleta para configurar os atalhos.
-      Use E para interagir com portas próximas, P para ajustar o áudio, H para abrir a lista de atalhos e J para consultar o diário.
+      Use E para interagir com portas próximas, aspas simples para falar no push to talk ou rádio, P para abrir as opções, H para abrir a lista de atalhos e J para consultar o diário.
     </p>
     <p id="level-status" class="level-status" role="status">Carregando cenário…</p>
     <button id="level-door-prompt" class="level-door-prompt" type="button" aria-keyshortcuts="E" hidden><kbd>E</kbd><span></span></button>
@@ -180,7 +193,8 @@
           <section>
             <h3>Interface</h3>
             <dl>
-              <div><dt><kbd>P</kbd></dt><dd>Configurações de áudio</dd></div>
+              <div><dt><kbd>'</kbd></dt><dd>Push to talk / Rádio (segure)</dd></div>
+              <div><dt><kbd>P</kbd></dt><dd>Opções</dd></div>
               <div><dt><kbd>J</kbd></dt><dd>Diário de missões</dd></div>
               <div><dt><kbd>H</kbd></dt><dd>Guia de atalhos</dd></div>
               <div><dt><kbd>M</kbd></dt><dd>Ativar ou silenciar o som</dd></div>

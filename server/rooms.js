@@ -10,6 +10,8 @@ const HERBS = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalo
 const GRENADES = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot === "grenade"));
 const DOOR_SOUNDS = new Set(["back", "open", "confirm", "select"]);
 const GAME_BUCKET = { capacity: 120, refill: 90 };
+const VOICE_BUCKET = { capacity: 160, refill: 80 };
+const VOICE_SIGNALS = new Set(["offer", "answer", "ice"]);
 
 const number = (value, min, max, fallback = 0) =>
   typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
@@ -82,8 +84,9 @@ function send(socket, packet) {
 }
 
 function roster(room) {
-  return [...room.players.values()].map(({ id, name, character, ready, ping, socket, inGame }) => ({
+  return [...room.players.values()].map(({ id, name, character, ready, ping, socket, inGame, voice }) => ({
     id, name, character, ready, ping, online: Boolean(socket), inGame,
+    voice: voice ?? { speaking: false, radio: false },
   }));
 }
 
@@ -109,7 +112,7 @@ function broadcast(room, packet, except) {
 
 export function attachRooms(server) {
   const rooms = new Map();
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 65536 });
   const secret = randomBytes(32);
   const sign = (type, value) => createHmac("sha256", secret).update(type + ":" + value).digest("hex");
   let directoryTimer;
@@ -315,6 +318,33 @@ export function attachRooms(server) {
     }
   }
 
+  function relayVoice(socket, data) {
+    const membership = socket.membership;
+    if (!membership) return;
+    const { room, player } = membership;
+    const now = performance.now();
+    const bucket = (socket.voiceBucket ??= { tokens: VOICE_BUCKET.capacity, at: now });
+    bucket.tokens = Math.min(VOICE_BUCKET.capacity, bucket.tokens + (now - bucket.at) / 1000 * VOICE_BUCKET.refill);
+    bucket.at = now;
+    if (bucket.tokens < 1) return;
+    bucket.tokens--;
+    if (data.k === "sig") {
+      if (!VOICE_SIGNALS.has(data.kind) || typeof data.to !== "string") return;
+      const target = room.players.get(data.to);
+      if (!target || target === player || target.socket?.readyState !== WebSocket.OPEN) return;
+      if (data.payload !== null && typeof data.payload !== "object") return;
+      const encoded = JSON.stringify({ type: "voice", k: "sig", from: player.id, kind: data.kind, payload: data.payload });
+      if (encoded.length <= 32768) target.socket.send(encoded);
+      return;
+    }
+    if (data.k === "tx") {
+      const speaking = data.speaking === true;
+      const radio = data.radio === true;
+      player.voice = { speaking, radio };
+      broadcast(room, { type: "voice", k: "tx", id: player.id, speaking, radio }, socket);
+    }
+  }
+
   function bind(socket, room, player) {
     clearTimeout(player.expiry);
     player.socket = socket;
@@ -341,7 +371,7 @@ export function attachRooms(server) {
     const player = {
       id: randomUUID(), token: randomUUID(), browserId: socket.browserId, name,
       character: GAME_CHARACTERS.find((id) => !reserved(room, null, id)),
-      ready: false, inGame: false, lastChat: -Infinity,
+      ready: false, inGame: false, lastChat: -Infinity, voice: { speaking: false, radio: false },
     };
     room.players.set(player.id, player);
     room.host ??= player.id;
@@ -594,6 +624,10 @@ export function attachRooms(server) {
         relayGame(socket, request.g);
         return;
       }
+      if (request && typeof request === "object" && request.id === undefined && request.v && typeof request.v === "object") {
+        relayVoice(socket, request.v);
+        return;
+      }
       const now = performance.now();
       if (now - rateWindow >= 10_000) {
         rateWindow = now;
@@ -625,6 +659,10 @@ export function attachRooms(server) {
       player.socket = null;
       player.ping = null;
       player.ready = false;
+      if (player.voice?.speaking || player.voice?.radio) {
+        player.voice = { speaking: false, radio: false };
+        broadcast(room, { type: "voice", k: "tx", id: player.id, speaking: false, radio: false }, socket);
+      }
       leaveGame(room, player);
       if (room.cinematic && !room.cinematic.startAt) room.cinematic.ready.delete(player.id);
       player.expiry = setTimeout(() => remove(room, player), RECONNECT_WINDOW);

@@ -347,6 +347,7 @@ function initializeLobby() {
 
   const listeners = new AbortController();
   addRoomOptions(rooms, listeners.signal);
+  window.SCVoice?.ensureMicPermission();
   rooms.events.addEventListener("change", render, { signal: listeners.signal });
   rooms.events.addEventListener("chat", appendMessage, { signal: listeners.signal });
   window.addEventListener("pagehide", () => listeners.abort(), { once: true });

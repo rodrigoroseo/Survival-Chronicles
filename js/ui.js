@@ -21,7 +21,7 @@
   }
 
   function activationSound(control) {
-    if (control.matches(".visibility-toggle, .lobby-option-tabs button")) return "select";
+    if (control.matches(".visibility-toggle, .lobby-option-tabs button, .voice-mode-group button")) return "select";
     if (control.matches("#room-settings-pane [type=submit]")) return "confirm";
     if (control.matches("#btn-exit, #back-to-title, #exit-screen a, dialog button:not([value=exit])")) return "back";
     if (control.matches("#btn-create, #ready[aria-pressed=false], #chat-form button, dialog button[value=exit]")) return "confirm";

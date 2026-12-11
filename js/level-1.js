@@ -27,6 +27,7 @@ import { createLevelDoor } from "./level-door.js";
 import { createLevelMission } from "./level-mission.js";
 import { createLevelNet, openLevelSession } from "./level-net.js";
 import { createRemoteCrew } from "./level-remote.js";
+import { createLevelRadio } from "./level-radio.js";
 import { canvasDensity, lowPower } from "./render-budget.js";
 
 const canvas = document.getElementById("level-scene");
@@ -35,6 +36,8 @@ const characterButton = document.getElementById("level-character");
 const reticle = document.getElementById("level-reticle");
 const weaponMarker = document.getElementById("level-weapon-marker");
 const hud = createLevelHud(document.getElementById("level-hud"));
+const voice = window.SCVoice;
+const radioHud = createLevelRadio(document.getElementById("level-radio"), voice);
 const inventoryCase = document.getElementById("level-inventory");
 const caseDrag = bindLevelCaseDrag(inventoryCase);
 const dialogButtons = new Map([...document.querySelectorAll(".level-actions [data-game-shortcut]")]
@@ -525,6 +528,7 @@ function resize() {
   sceneHeight = height / scale;
   pixelScale = scale * dpi;
   cameraX = firstLayout ? cameraTarget() : clamp(cameraX, 0, cameraLimit());
+  syncVoiceState();
   draw(net.seconds(performance.now()), 0);
   requestFrame();
 }
@@ -614,6 +618,18 @@ function movePlayer(elapsed, facingChanged, attackPressed = false) {
   grenades.step(elapsed);
 }
 
+function syncVoiceState() {
+  if (!voice || !artwork) return;
+  voice.setLevelState({
+    active: frameVisible && !document.hidden && net.online,
+    cameraX,
+    sceneWidth: sceneWidth || 1280,
+    listenerX: player.x,
+    indoors: Boolean(artwork.door.inside),
+    remotes: crew ? crew.voiceTargets() : [],
+  });
+}
+
 function animate(now) {
   frameId = null;
   if (previousFrame !== undefined && now - previousFrame < (lowPower ? 30 : 15)) {
@@ -628,6 +644,7 @@ function animate(now) {
   cameraX = movingCamera && !motionPreference.matches ? soften(cameraX, target, 5.6, elapsed) : target;
   const seconds = net.seconds(now);
   crew?.update(elapsed, seconds);
+  syncVoiceState();
   const looking = updateLook(seconds, elapsed);
   const effort = player.running && player.grounded && player.turn?.kind !== "skid"
     ? Math.abs(player.speed) / movementPace.run : 0;
@@ -978,21 +995,29 @@ function bindControls() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       resetInput();
+      syncVoiceState();
       if (frameId !== null) cancelAnimationFrame(frameId);
       frameId = null;
       previousFrame = undefined;
     } else {
+      syncVoiceState();
       requestFrame();
     }
   });
   window.addEventListener("sc-frame-visibility", ({ detail }) => {
     frameVisible = detail;
     previousFrame = undefined;
-    if (!detail) net.end();
+    if (!detail) {
+      net.end();
+      voice?.setLevelState({ active: false });
+    }
     if (detail) {
       resize();
       requestFrame();
-      if (artwork) net.begin();
+      if (artwork) {
+        net.begin();
+        syncVoiceState();
+      }
     } else if (frameId !== null) {
       cancelAnimationFrame(frameId);
       frameId = null;
@@ -1074,9 +1099,16 @@ async function start() {
   bindControls();
   crew = createRemoteCrew({ playerArt, combat, grenades, groundY: world.groundY,
     listener: () => ({ x: player.x, inside: door.inside }) });
-  window.addEventListener("pagehide", () => net.end());
+  window.addEventListener("pagehide", () => {
+    net.end();
+    voice?.setLevelState({ active: false });
+    radioHud.destroy();
+  });
   window.SCSession.stageReady("level");
-  if (frameVisible) net.begin();
+  if (frameVisible) {
+    net.begin();
+    syncVoiceState();
+  }
 }
 
 start().catch(() => {

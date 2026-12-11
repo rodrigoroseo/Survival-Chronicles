@@ -1,5 +1,5 @@
 .lobby-scroll { overflow: hidden auto; scrollbar-gutter: stable; }
-.player .player-moderation[hidden], #audio-options [hidden] { display: none; }
+.player .player-moderation[hidden] { display: none; }
 @supports selector(::-webkit-scrollbar) {
   .lobby-scroll::-webkit-scrollbar { width: 8px; }
   .lobby-scroll::-webkit-scrollbar-track { background: #100b0e; border-left: 1px solid #503b35; }
@@ -60,20 +60,6 @@
 #waitlist-entries strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .86rem; }
 .waitlist-ping { color: #c8a48e; font-size: .76rem; font-variant-numeric: tabular-nums; }
 .lobby-waitlist button { width: 1.35rem; height: 1.38rem; }
-.lobby-option-tabs { display: flex; gap: .5rem; margin: .8rem 0 .6rem; }
-.lobby-option-tabs button {
-  flex: 1;
-  padding: .42rem .65rem;
-  border: 1px solid #6e5149;
-  background: linear-gradient(#28191d, #150c11);
-  color: #cdb39f;
-}
-.lobby-option-tabs button[aria-selected="true"] {
-  color: #ffead2;
-  border-color: #b97260;
-  background: linear-gradient(#57242a, #241019);
-}
-.lobby-option-tabs .room-tab-readonly { color: #cbb5a8; border-color: #6e5149; background: #1c1217; }
 .lobby-room-settings { padding: 0; border: 0; min-width: 0; }
 .room-setting {
   display: grid;

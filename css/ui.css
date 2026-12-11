@@ -196,6 +196,160 @@ dialog.game-dialog {
 
 .cutscene-card .game-dialog-actions:not(:has(button:not([hidden]))) { display: none; }
 
+.audio-options [hidden] { display: none; }
+
+.lobby-option-tabs { display: flex; gap: .5rem; margin: .8rem 0 .6rem; }
+.lobby-option-tabs button {
+  flex: 1;
+  padding: .42rem .65rem;
+  border: 1px solid #6e5149;
+  background: linear-gradient(#28191d, #150c11);
+  color: #cdb39f;
+  font: inherit;
+  cursor: pointer;
+}
+.lobby-option-tabs button[aria-selected="true"] {
+  color: #ffead2;
+  border-color: #b97260;
+  background: linear-gradient(#57242a, #241019);
+}
+.lobby-option-tabs .room-tab-readonly { color: #cbb5a8; border-color: #6e5149; background: #1c1217; }
+
+.voice-card-stack {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .5rem;
+}
+.voice-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem .7rem;
+}
+.voice-card-head small,
+.voice-device-hint {
+  color: #c0a495;
+  font-size: .8em;
+  font-weight: normal;
+}
+.voice-device-head small kbd,
+.voice-card-head small kbd {
+  display: inline-block;
+  min-width: .9em;
+  padding: .03rem .24rem;
+  border: 1px solid #8e6950;
+  border-radius: 2px;
+  background: linear-gradient(#4c3528b8, #1c1416);
+  color: #f1d4ac;
+  font: 600 .85em/1.15 monospace;
+  text-align: center;
+}
+.voice-select {
+  width: 100%;
+  min-width: 0;
+  padding: .44rem .58rem;
+  border: 1px solid #926c56;
+  border-radius: 2px;
+  background: linear-gradient(#0d080b, #1a1014);
+  box-shadow: inset 0 2px 7px #090507, 0 1px #573e355c;
+  color: #f8ddc9;
+  font: inherit;
+  cursor: pointer;
+}
+.voice-select option {
+  background: #170f12;
+  color: #f8ddc9;
+}
+.voice-permission-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .45rem;
+}
+.voice-permission-status {
+  color: #e3ad94;
+  font-size: .82em;
+}
+.voice-permission-row button {
+  padding: .3rem .7rem;
+  border: 1px solid #b57962;
+  background: linear-gradient(#4d2023, #231115);
+  color: #f8e0cc;
+  font: inherit;
+  font-size: .84em;
+  cursor: pointer;
+}
+.voice-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .4rem;
+}
+.voice-mode-group button {
+  padding: .4rem .45rem;
+  border: 1px solid #6e5149;
+  background: linear-gradient(#28191d, #150c11);
+  color: #cdb39f;
+  font: inherit;
+  font-size: .86em;
+  cursor: pointer;
+}
+.voice-mode-group button[aria-pressed="true"] {
+  color: #ffead2;
+  border-color: #b97260;
+  background: linear-gradient(#57242a, #241019);
+  box-shadow: inset 0 0 0 1px #e4b89738, 0 0 10px #9e3d3540;
+}
+.voice-mic-meter {
+  grid-column: 1 / -1;
+  height: .28rem;
+  overflow: hidden;
+  border: 1px solid #6d5044;
+  background: #120b0e;
+}
+.voice-mic-meter i {
+  display: block;
+  width: var(--mic-level, 0%);
+  height: 100%;
+  background: linear-gradient(90deg, #8b4e38, #d88f64 75%, #f4c694);
+  transition: width 70ms linear;
+}
+.voice-peers-heading {
+  margin: .3rem 0 .05rem;
+  color: #dfba9c;
+  font: 500 .95rem/1.2 Cinzel, Georgia, serif;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.voice-peers-list {
+  display: grid;
+  gap: .55rem;
+}
+.voice-peers-empty {
+  margin: 0;
+  padding: .55rem .75rem;
+  border: 1px dashed #6e514970;
+  color: #b99e8f;
+  font-size: .88em;
+}
+.voice-peer-meta {
+  color: #bfa393;
+  font-size: .8em;
+  font-weight: normal;
+  margin-left: .35rem;
+}
+.voice-peer-speaking .settings-card-title::before {
+  content: "";
+  display: inline-block;
+  width: .45rem;
+  height: .45rem;
+  margin-right: .42rem;
+  border-radius: 50%;
+  background: #d89a6a;
+  box-shadow: 0 0 7px #e5935f;
+  vertical-align: middle;
+}
+
 .audio-options-emblem {
   flex: 0 0 2.35rem;
   height: 1.5rem;
@@ -377,7 +531,7 @@ dialog.game-dialog {
   box-shadow: inset 0 0 0 2px #221518, 0 3px 8px #090406a0;
 }
 
-.game-dialog :is(input, button):focus-visible, .cutscene-card button:focus-visible {
+.game-dialog :is(input, button, select):focus-visible, .cutscene-card button:focus-visible {
   outline: 1px solid #f2c4a3;
   outline-offset: 3px;
 }

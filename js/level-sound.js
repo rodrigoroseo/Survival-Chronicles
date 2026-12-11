@@ -8,6 +8,7 @@ import heavyTrack from "../src/levels/steps-heavy.mp3";
 import aimTrack from "../src/levels/metal-flick.mp3";
 import maleBreath from "../src/levels/male-heavy-breathing.mp3";
 import femaleBreath from "../src/levels/female-heavy-breathing.mp3";
+import radioBeepTrack from "../src/levels/radio-beep.mp3";
 import { soften } from "./level-aim.js";
 
 const settings = window.SCAudioSettings;
@@ -24,7 +25,10 @@ const cues = {
   heavy: { track: heavyTrack, start: .551, end: .785, gain: .38 },
   aim: { track: aimTrack, start: .801, end: .985, gain: .34 },
   reload: { track: aimTrack, start: .801, end: .985, gain: .37 },
+  radioBeep: { track: radioBeepTrack, start: 0, end: Infinity, gain: .42 },
 };
+const fallbackBeep = new Audio(radioBeepTrack);
+fallbackBeep.preload = "auto";
 const AudioContextType = window.AudioContext || window.webkitAudioContext;
 const OfflineContextType = window.OfflineAudioContext || window.webkitOfflineAudioContext;
 const decoder = OfflineContextType && new OfflineContextType(1, 1, 44100);
@@ -100,7 +104,15 @@ export function updateLevelBreathing(character, effort, delta) {
 // `spatial` (opcional) vem dos sons de outros jogadores: { pan: -1..1, cutoff: Hz do filtro passa-baixa }.
 export function playLevelSound(kind, strength = 1, rate = 1, spatial = null) {
   const { buffer, start, end, gain } = cues[kind];
-  if (!buffer || !context || suspended || !visibleFrame || document.hidden || !settings.gain("effects")) return;
+  if (!settings.gain("effects") || suspended || !visibleFrame || document.hidden) return;
+  if (!buffer || !context) {
+    if (kind === "radioBeep") {
+      fallbackBeep.volume = Math.min(1, gain * strength * settings.gain("effects"));
+      fallbackBeep.currentTime = 0;
+      fallbackBeep.play().catch(() => {});
+    }
+    return;
+  }
   const source = context.createBufferSource();
   const volume = context.createGain();
   const time = context.currentTime;

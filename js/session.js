@@ -1,6 +1,7 @@
 import "./audio-settings.js";
 import "./cutscene-scenes.js";
 import "./rooms.js";
+import "./voice.js";
 import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
 
 (function () {

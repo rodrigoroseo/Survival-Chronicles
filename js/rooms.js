@@ -76,6 +76,9 @@ function receive(event) {
     case "game":
       events.dispatchEvent(new CustomEvent("game", { detail: packet }));
       break;
+    case "voice":
+      events.dispatchEvent(new CustomEvent("voice", { detail: packet }));
+      break;
   }
 }
 
@@ -238,6 +241,12 @@ window.SCRooms = {
   sendGame(payload) {
     if (!connected || socket?.readyState !== WebSocket.OPEN) return false;
     socket.send(JSON.stringify({ g: payload }));
+    return true;
+  },
+  // Sinalização WebRTC e estado de transmissão de voz (PTT / rádio).
+  sendVoice(payload) {
+    if (!connected || socket?.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({ v: payload }));
     return true;
   },
 };
