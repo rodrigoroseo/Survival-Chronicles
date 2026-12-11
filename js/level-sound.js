@@ -97,7 +97,8 @@ export function updateLevelBreathing(character, effort, delta) {
   return breathLevel > 0;
 }
 
-export function playLevelSound(kind, strength = 1, rate = 1) {
+// `spatial` (opcional) vem dos sons de outros jogadores: { pan: -1..1, cutoff: Hz do filtro passa-baixa }.
+export function playLevelSound(kind, strength = 1, rate = 1, spatial = null) {
   const { buffer, start, end, gain } = cues[kind];
   if (!buffer || !context || suspended || !visibleFrame || document.hidden || !settings.gain("effects")) return;
   const source = context.createBufferSource();
@@ -106,14 +107,29 @@ export function playLevelSound(kind, strength = 1, rate = 1) {
   const duration = (Math.min(buffer.duration, end) - start) / rate;
   source.buffer = buffer;
   source.playbackRate.value = rate;
-  source.connect(volume).connect(effectsBus);
+  const nodes = [source, volume];
+  let chain = source;
+  if (spatial?.cutoff) {
+    const muffle = context.createBiquadFilter();
+    muffle.type = "lowpass";
+    muffle.frequency.value = spatial.cutoff;
+    chain = chain.connect(muffle);
+    nodes.push(muffle);
+  }
+  chain = chain.connect(volume);
+  if (spatial?.pan && context.createStereoPanner) {
+    const panner = context.createStereoPanner();
+    panner.pan.value = spatial.pan;
+    chain = chain.connect(panner);
+    nodes.push(panner);
+  }
+  chain.connect(effectsBus);
   volume.gain.setValueAtTime(0, time);
   volume.gain.linearRampToValueAtTime(gain * strength, time + .005);
   volume.gain.setValueAtTime(gain * strength, time + duration - .025);
   volume.gain.linearRampToValueAtTime(0, time + duration);
   source.onended = () => {
-    source.disconnect();
-    volume.disconnect();
+    for (const node of nodes) node.disconnect();
   };
   source.start(time, start);
   source.stop(time + duration);

@@ -25,6 +25,8 @@ import { createLevelGrenades, drawGrenadePreview, planGrenade } from "./level-gr
 import { bindLevelCaseDrag } from "./level-case.js";
 import { createLevelDoor } from "./level-door.js";
 import { createLevelMission } from "./level-mission.js";
+import { createLevelNet, openLevelSession } from "./level-net.js";
+import { createRemoteCrew } from "./level-remote.js";
 import { canvasDensity, lowPower } from "./render-budget.js";
 
 const canvas = document.getElementById("level-scene");
@@ -39,11 +41,13 @@ const dialogButtons = new Map([...document.querySelectorAll(".level-actions [dat
   .map(button => [`Key${button.dataset.gameShortcut}`, button]));
 const dialogs = [...document.querySelectorAll("dialog.game-dialog")];
 const hasOpenDialog = () => dialogs.some(dialog => dialog.open);
-const completeTraversal = createLevelMission(document.getElementById("level"));
+const completeTraversal = createLevelMission(document.getElementById("level"), () => net.world("mission.traversal"));
 const context = canvas.getContext("2d", { alpha: false });
 const world = { width: 0, groundY: 912, ambientLight: .44, actors: [] };
 const params = new URLSearchParams(location.search);
-const characterParam = params.get("character");
+const session = openLevelSession();
+// Dentro de uma sala, o personagem é o escolhido no lobby (não o do parâmetro de teste).
+const characterParam = session?.me.character ?? params.get("character");
 let frameVisible = !params.has("preload");
 let characterIndex = Math.max(0, characters.findIndex(character => character.id === characterParam));
 const player = {
@@ -55,6 +59,47 @@ const player = {
   survival: createSurvivalState(characters[characterIndex].id),
   preparingGrenade: null, grenadeRaisedAt: null,
 };
+const roundTo = (value, places = 0) => Math.round(value * 10 ** places) / 10 ** places;
+
+function toast(message) {
+  const note = document.createElement("p");
+  note.setAttribute("role", "status");
+  note.textContent = message;
+  note.style.cssText = "position:fixed;left:50%;bottom:2.2rem;z-index:30;margin:0;padding:.5rem 1.1rem;"
+    + "transform:translateX(-50%);color:#ead6c3;background:#120b0ee6;border:1px solid #a3887099;"
+    + "font:15px/1.2 Georgia,serif;pointer-events:none;transition:opacity .4s;";
+  document.body.append(note);
+  setTimeout(() => { note.style.opacity = "0"; }, 2600);
+  setTimeout(() => note.remove(), 3100);
+}
+
+// Fase compartilhada: os outros jogadores da sala, o estado de mundo e o relógio comum.
+let crew = null;
+const net = createLevelNet(session, {
+  capture: () => ({
+    x: roundTo(player.x, 1), v: Math.round(player.speed),
+    i: artwork?.door.active ? 0 : Number(held.has("KeyD")) - Number(held.has("KeyA")),
+    r: player.running, c: player.crouched, a: player.aiming,
+    wh: roundTo(player.weaponHeading, 3), lh: roundTo(player.lookHeading, 3), lt: roundTo(player.lookTilt, 3),
+    tf: player.targetFacing, f: player.facing, in: Boolean(artwork?.door.inside),
+    pg: player.preparingGrenade ?? "", w: player.survival.weapon,
+  }),
+  reset: () => crew?.clear(),
+  member: (info, announce) => {
+    crew?.add(info);
+    if (announce && info.name) toast(`${info.name} entrou na fase.`);
+  },
+  leave: id => {
+    const name = crew?.remove(id);
+    if (name) toast(`${name} saiu da fase.`);
+  },
+  state: (id, state, delay) => crew?.state(id, state, delay),
+  event: (id, event, delay) => crew?.event(id, event, delay),
+  world: key => {
+    if (key === "door.front.unlocked") artwork?.door.setUnlocked();
+    if (key === "mission.traversal") completeTraversal(true);
+  },
+});
 const inventory = createInventoryCase(inventoryCase, {
   play: kind => window.SCSession.playInventory(kind),
   hotkeyFor: item => Object.keys(player.survival.shortcuts).find(key => player.survival.shortcuts[key] === item.type) ?? null,
@@ -373,6 +418,7 @@ function draw(time, delta) {
   const frame = { width: sceneWidth, height: sceneHeight, cameraX, cameraY, groundTop,
     time, delta, pixelScale, nearPanel, worldWidth: world.width, reduceMotion: motionPreference.matches };
   const { door } = artwork;
+  if (crew) world.actors = crew.visible(door.inside);
   context.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
   if (door.inside) {
     const room = vision.beginGameplay(context, frame);
@@ -381,7 +427,9 @@ function draw(time, delta) {
     const eyeX = eyes.x - cameraX;
     const eyeY = eyes.y - cameraY;
     const cone = visionCone(eyeX, eyeY, player.lookHeading, sampleExposure(eyeX, eyeY, insideLights, .19));
-    vision.prepare(frame, cone, player.x - cameraX, groundTop - 57, false);
+    vision.prepare(frame, cone, player.x - cameraX, groundTop - 57, world.actors.length > 0);
+    crew?.setLights(insideLights);
+    vision.drawActors(room, frame, world.actors);
     playerArt.draw(room, player, frame, insideLights);
     combat.draw(room, frame);
     grenades.draw(room, frame);
@@ -393,6 +441,7 @@ function draw(time, delta) {
     return;
   }
   const lights = lighting.collect(frame);
+  crew?.setLights(lights);
   const eyes = playerArt.eyes(player, time, frame.reduceMotion);
   const eyeX = eyes.x - cameraX;
   const eyeY = eyes.y - cameraY;
@@ -469,14 +518,14 @@ function resize() {
   const dpi = canvasDensity(width, 2400, 1.5);
   const scale = Math.max(height / 724, width / 2400);
   const firstLayout = sceneWidth === undefined;
-  if (firstLayout) player.x = Math.min(670, width / scale * .46);
+  if (firstLayout) player.x = Math.max(60, Math.min(670, width / scale * .46) - (session?.slot ?? 0) * 58);
   canvas.width = Math.round(width * dpi);
   canvas.height = Math.round(height * dpi);
   sceneWidth = width / scale;
   sceneHeight = height / scale;
   pixelScale = scale * dpi;
   cameraX = firstLayout ? cameraTarget() : clamp(cameraX, 0, cameraLimit());
-  draw(performance.now() / 1000, 0);
+  draw(net.seconds(performance.now()), 0);
   requestFrame();
 }
 
@@ -577,7 +626,8 @@ function animate(now) {
   const target = cameraTarget();
   const movingCamera = Math.abs(target - cameraX) > .12;
   cameraX = movingCamera && !motionPreference.matches ? soften(cameraX, target, 5.6, elapsed) : target;
-  const seconds = now / 1000;
+  const seconds = net.seconds(now);
+  crew?.update(elapsed, seconds);
   const looking = updateLook(seconds, elapsed);
   const effort = player.running && player.grounded && player.turn?.kind !== "skid"
     ? Math.abs(player.speed) / movementPace.run : 0;
@@ -586,7 +636,8 @@ function animate(now) {
   draw(seconds, elapsed);
   if (!motionPreference.matches || held.size || player.speed || player.turn || player.attack || !canAct(player)
     || player.aimSlowdown || player.crouchSlowdown || player.survival.stamina < 100
-    || combat.active || grenades.active || itemHolds.size || player.aiming || looking || breathing || artwork.door.active) {
+    || combat.active || grenades.active || itemHolds.size || player.aiming || looking || breathing || artwork.door.active
+    || crew?.active) {
     previousFrame = now;
     requestFrame();
   } else {
@@ -629,17 +680,20 @@ function attack() {
     player.speed = 0;
     player.turn = null;
     characterButton.disabled = true;
+    net.event({ e: "knife", f: player.facing });
     requestFrame();
     return;
   }
   if (player.aimAge < aimDrawTime || player.survival.loaded === 0) return;
-  const muzzle = artwork.playerArt.muzzle(player, performance.now() / 1000, motionPreference.matches);
+  const muzzle = artwork.playerArt.muzzle(player, net.seconds(performance.now()), motionPreference.matches);
   const heading = player.weaponHeading;
   player.survival.loaded--;
   player.attack = { kind: "fire", age: 0, duration: .27, heading };
   const shot = shotDirection(heading, aimSpread(player.movePenalty));
   combat.fire(muzzle, shot, world.groundY, heading);
   playLevelSound("fire");
+  net.event({ e: "fire", f: player.facing, ox: roundTo(muzzle.x, 1), oy: roundTo(muzzle.y, 1),
+    dir: roundTo(shot, 4), hd: roundTo(heading, 4) });
   requestFrame();
 }
 
@@ -650,6 +704,7 @@ function startReload() {
   if (!canAct(player)) return;
   player.attack = { kind: "reload", age: 0, ...reloadAction };
   setAiming(false);
+  net.event({ e: "reload", f: player.facing });
   requestFrame();
 }
 
@@ -660,7 +715,7 @@ function refreshEquipment() {
 
 function setGrenadePreparation(type, now = performance.now()) {
   player.preparingGrenade = type;
-  player.grenadeRaisedAt = type ? now / 1000 : null;
+  player.grenadeRaisedAt = type ? net.seconds(now) : null;
   canvas.classList.toggle("is-preparing-grenade", Boolean(type));
 }
 
@@ -687,6 +742,7 @@ function advanceItemHolds(now) {
       playLevelSound("aim");
     } else {
       player.attack = { kind: "heal", age: 0, duration: 1.08, cue: .66, item };
+      net.event({ e: "heal", f: player.facing, item: item.type });
     }
     aimHeld = false;
     setAiming(false);
@@ -701,11 +757,14 @@ function confirmGrenade() {
   player.facing = Math.sign(plan.origin.x - player.x);
   player.targetFacing = player.facing;
   player.bodyTurn = null;
-  const raisedFor = performance.now() / 1000 - player.grenadeRaisedAt;
+  const raisedFor = net.seconds(performance.now()) - player.grenadeRaisedAt;
   const travel = Math.abs(player.speed) > 8 ? player.speed : 0;
   setGrenadePreparation(null);
   player.attack = { kind: "throw", age: 0, ...grenadeThrow, crouched: player.crouched, raisedFor, travel,
     type: item.type, plan };
+  net.event({ e: "throw", f: player.facing, gt: item.type, cr: player.crouched, rf: roundTo(raisedFor, 3),
+    tr: Math.round(travel), plan: { ox: roundTo(plan.origin.x, 1), oy: roundTo(plan.origin.y, 1),
+      lx: roundTo(plan.landingX, 1), fl: plan.floor, arc: roundTo(plan.arc, 2), du: roundTo(plan.duration, 3) } });
   refreshEquipment();
   requestFrame();
 }
@@ -766,6 +825,11 @@ function bindControls() {
     canvas.focus({ preventScroll: true });
   });
   characterButton.disabled = false;
+  // Em uma sala, o personagem vem do lobby e não pode ser trocado durante a fase.
+  if (net.online) {
+    characterButton.hidden = true;
+    characterButton.style.display = "none";
+  }
   setCharacter();
 
   for (const button of dialogButtons.values()) {
@@ -924,9 +988,11 @@ function bindControls() {
   window.addEventListener("sc-frame-visibility", ({ detail }) => {
     frameVisible = detail;
     previousFrame = undefined;
+    if (!detail) net.end();
     if (detail) {
       resize();
       requestFrame();
+      if (artwork) net.begin();
     } else if (frameId !== null) {
       cancelAnimationFrame(frameId);
       frameId = null;
@@ -975,7 +1041,10 @@ async function start() {
     if (lowPower || !frameVisible) await yieldForPage();
   }
   const door = createLevelDoor({ ...gameplayParts[0], image: images[0] },
-    kind => window.SCSession.playUI(kind),
+    kind => {
+      window.SCSession.playUI(kind);
+      net.event({ e: "door", s: kind, x: Math.round(artwork.door.x) });
+    },
     () => {
       canvas.focus({ preventScroll: true });
       requestFrame();
@@ -994,7 +1063,7 @@ async function start() {
       resetInput();
       requestFrame();
       return true;
-    });
+    }, { onUnlock: () => net.world("door.front.unlocked") });
   artwork = { far: farNight, near: nearNight, nearAnimation: wind.create(nearNight, "near"), sprites,
     gameplay: gameplay.toReversed(), dividers, lighting, weather: createLevelWeather(), sky: createLevelSky(farNight), playerArt,
     door, signs };
@@ -1003,7 +1072,11 @@ async function start() {
   status.hidden = true;
   canvas.classList.add("level-scene-ready");
   bindControls();
+  crew = createRemoteCrew({ playerArt, combat, grenades, groundY: world.groundY,
+    listener: () => ({ x: player.x, inside: door.inside }) });
+  window.addEventListener("pagehide", () => net.end());
   window.SCSession.stageReady("level");
+  if (frameVisible) net.begin();
 }
 
 start().catch(() => {

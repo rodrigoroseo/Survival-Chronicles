@@ -73,6 +73,9 @@ function receive(event) {
       directory = packet.rooms;
       events.dispatchEvent(new Event("directory"));
       break;
+    case "game":
+      events.dispatchEvent(new CustomEvent("game", { detail: packet }));
+      break;
   }
 }
 
@@ -143,6 +146,8 @@ function accept(state) {
   chat = state.chat;
   connected = true;
   change();
+  // A fase usa este aviso para se reapresentar ao servidor depois de uma reconexão.
+  events.dispatchEvent(new Event("accepted"));
 }
 
 async function restore() {
@@ -228,5 +233,11 @@ window.SCRooms = {
   action(action, data) {
     if (!connected) return Promise.reject(connectionError());
     return request(action, data);
+  },
+  // Tráfego da fase: sem resposta e sem fila. Retorna falso se a conexão não estiver aberta.
+  sendGame(payload) {
+    if (!connected || socket?.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({ g: payload }));
+    return true;
   },
 };

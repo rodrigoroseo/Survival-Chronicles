@@ -7,7 +7,7 @@ function dialPoint(angle) {
   return [80 + Math.sin(angle * toRadians) * 62, 73 - Math.cos(angle * toRadians) * 62].join(" ");
 }
 
-export function createLevelDoor(part, play, focusScene, changeInterior, beginInteraction) {
+export function createLevelDoor(part, play, focusScene, changeInterior, beginInteraction, hooks = {}) {
   const position = {
     x: part.x + 1687 * part.scale,
     y: part.y + 483 * part.scale,
@@ -109,6 +109,7 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
       play(currentPin === pins.length ? "confirm" : "select");
       if (currentPin === pins.length) {
         unlocked = true;
+        hooks.onUnlock?.();
         panel.classList.add("is-open");
         strikeButton.disabled = true;
         message.textContent = "Porta destrancada.";
@@ -131,6 +132,17 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
       message.textContent = `Fora da faixa. ${3 - misses} antes de reiniciar.`;
       readyAt = clock + .44;
     }
+  }
+
+  // Outro jogador destrancou a porta: vale para todos. Quem está arrombando recebe o aviso e o painel fecha.
+  function setUnlocked() {
+    if (unlocked) return;
+    unlocked = true;
+    if (!active) return;
+    panel.classList.add("is-open");
+    strikeButton.disabled = true;
+    message.textContent = "Um aliado destrancou a porta.";
+    readyAt = clock + .9;
   }
 
   prompt.addEventListener("click", interact);
@@ -268,6 +280,8 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
     get inside() { return inside; },
     get inReach() { return inReach; },
     get x() { return position.x; },
+    get unlocked() { return unlocked; },
+    setUnlocked,
     close, interact, strike, update, drawHighlight, drawInterior,
   };
 }

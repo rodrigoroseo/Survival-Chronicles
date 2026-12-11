@@ -2,6 +2,54 @@ import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
 import { ROOM_ALPHABET, normalizeRoomCode, PLAYER_LIMIT, FIRST_STAGE } from "../shared/rooms.js";
+import { LEVEL_WORLD_KEYS } from "../shared/level-net.js";
+import { inventoryCatalog } from "../shared/starting-kit.js";
+
+const FIREARMS = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].firearm));
+const HERBS = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot === "herb"));
+const GRENADES = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot === "grenade"));
+const DOOR_SOUNDS = new Set(["back", "open", "confirm", "select"]);
+const GAME_BUCKET = { capacity: 120, refill: 90 };
+
+const number = (value, min, max, fallback = 0) =>
+  typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+const side = (value) => (typeof value === "number" && value < 0 ? -1 : 1);
+
+// O servidor nunca confia no formato recebido: cada campo é limitado antes de ser repassado.
+function cleanState(data) {
+  return {
+    x: number(data.x, -400, 60000), v: number(data.v, -900, 900), i: Math.sign(number(data.i, -1, 1)),
+    r: data.r === true, c: data.c === true, a: data.a === true,
+    wh: number(data.wh, -7, 7), lh: number(data.lh, -7, 7), lt: number(data.lt, -7, 7),
+    tf: side(data.tf), f: side(data.f), in: data.in === true,
+    pg: GRENADES.has(data.pg) ? data.pg : "", w: FIREARMS.has(data.w) ? data.w : "usp-s",
+  };
+}
+
+function cleanEvent(data) {
+  const f = side(data.f);
+  switch (data.e) {
+    case "fire":
+      return { e: "fire", f, ox: number(data.ox, -400, 60000), oy: number(data.oy, -2000, 4000),
+        dir: number(data.dir, -7, 7), hd: number(data.hd, -7, 7) };
+    case "knife":
+    case "reload":
+      return { e: data.e, f };
+    case "heal":
+      return { e: "heal", f, item: HERBS.has(data.item) ? data.item : "green-herb" };
+    case "throw": {
+      const plan = data.plan && typeof data.plan === "object" ? data.plan : {};
+      return { e: "throw", f, gt: GRENADES.has(data.gt) ? data.gt : "frag-grenade", cr: data.cr === true,
+        rf: number(data.rf, 0, 4), tr: number(data.tr, -900, 900),
+        plan: { ox: number(plan.ox, -400, 60000), oy: number(plan.oy, -2000, 4000), lx: number(plan.lx, -400, 60000),
+          fl: number(plan.fl, -2000, 4000), arc: number(plan.arc, 0, 400), du: number(plan.du, .1, 4, 1) } };
+    }
+    case "door":
+      return DOOR_SOUNDS.has(data.s) ? { e: "door", s: data.s, x: number(data.x, -400, 60000) } : null;
+    default:
+      return null;
+  }
+}
 
 const RECONNECT_WINDOW = 30_000;
 const PING_INTERVAL = 4_000;
@@ -125,6 +173,7 @@ export function attachRooms(server) {
     if (!round || round.startAt) return;
     clearTimeout(round.deadline);
     room.cinematic = null;
+    room.game = null;
     for (const member of room.players.values()) member.inGame = false;
     broadcast(room, { type: "notice", message: "O carregamento de uma das cutscenes expirou. A sala pode tentar novamente." });
     publish(room);
@@ -188,7 +237,9 @@ export function attachRooms(server) {
 
   function remove(room, player) {
     clearTimeout(player.expiry);
+    leaveGame(room, player);
     room.players.delete(player.id);
+    settleGame(room);
     room.cinematic?.ready.delete(player.id);
     reconcileCinematic(room);
     if (!room.players.size) {
@@ -207,6 +258,61 @@ export function attachRooms(server) {
   function ping(socket) {
     socket.probeAt = performance.now();
     socket.ping();
+  }
+
+  /* ---------- Partida em andamento (fase compartilhada) ---------- */
+  // room.game existe enquanto a sala estiver em partida. Guarda o relógio da fase, quem está dentro
+  // dela e o estado de mundo (portas, objetivos), para quem entrar ou reconectar depois.
+  function gamecast(room, packet, exceptId) {
+    const game = room.game;
+    if (!game) return;
+    const text = JSON.stringify(packet);
+    for (const id of game.members.keys()) {
+      if (id === exceptId) continue;
+      const peer = room.players.get(id)?.socket;
+      if (peer?.readyState === WebSocket.OPEN) peer.send(text);
+    }
+  }
+
+  function leaveGame(room, player) {
+    if (!room.game?.members.delete(player.id)) return;
+    gamecast(room, { type: "game", k: "leave", id: player.id });
+  }
+
+  function settleGame(room) {
+    if (!inProgress(room)) room.game = null;
+  }
+
+  function relayGame(socket, data) {
+    const membership = socket.membership;
+    if (!membership) return;
+    const { room, player } = membership;
+    const game = room.game;
+    if (!game || !player.inGame || !game.members.has(player.id)) return;
+    const now = performance.now();
+    const bucket = (socket.gameBucket ??= { tokens: GAME_BUCKET.capacity, at: now });
+    bucket.tokens = Math.min(GAME_BUCKET.capacity, bucket.tokens + (now - bucket.at) / 1000 * GAME_BUCKET.refill);
+    bucket.at = now;
+    if (bucket.tokens < 1) return;
+    bucket.tokens--;
+    switch (data.k) {
+      case "s": {
+        const state = cleanState(data);
+        game.members.get(player.id).state = state;
+        gamecast(room, { type: "game", k: "s", id: player.id, t: Date.now(), ...state }, player.id);
+        break;
+      }
+      case "e": {
+        const event = cleanEvent(data);
+        if (event) gamecast(room, { type: "game", k: "e", id: player.id, t: Date.now(), ...event }, player.id);
+        break;
+      }
+      case "w":
+        if (!LEVEL_WORLD_KEYS.has(data.key) || data.value !== true || game.world[data.key]) break;
+        game.world[data.key] = true;
+        gamecast(room, { type: "game", k: "w", key: data.key, value: true, id: player.id }, player.id);
+        break;
+    }
   }
 
   function bind(socket, room, player) {
@@ -398,6 +504,8 @@ export function attachRooms(server) {
       case "return":
         if (player.inGame) {
           player.inGame = false;
+          leaveGame(room, player);
+          settleGame(room);
           room.cinematic?.ready.delete(player.id);
           reconcileCinematic(room);
           publish(room);
@@ -415,6 +523,24 @@ export function attachRooms(server) {
         }
         break;
       }
+      case "level-join": {
+        if (!player.inGame) throw new RoomError("INVALID", "A partida ainda não começou para você.");
+        const game = (room.game ??= { startedAt: Date.now(), members: new Map(), world: {} });
+        const state = game.members.get(player.id)?.state ?? null;
+        game.members.set(player.id, { state });
+        gamecast(room, { type: "game", k: "join", id: player.id, name: player.name, character: player.character,
+          t: Date.now(), state }, player.id);
+        return {
+          startedAt: game.startedAt, serverNow: Date.now(), world: game.world,
+          members: [...game.members].filter(([id]) => id !== player.id).map(([id, member]) => {
+            const other = room.players.get(id);
+            return { id, name: other?.name ?? "", character: other?.character, state: member.state };
+          }),
+        };
+      }
+      case "level-leave":
+        leaveGame(room, player);
+        break;
       case "start": {
         if (inProgress(room)) throw new RoomError("ROOM_STARTED", "A partida já começou.");
         const guests = [...room.players.values()].filter((member) => member !== player);
@@ -426,6 +552,7 @@ export function attachRooms(server) {
         for (const candidate of room.queue.values()) rejectCandidate(candidate, "ROOM_STARTED", "A partida começou antes da aprovação.");
         room.cinematic = { id: randomUUID(), startAt: null, ready: new Set(),
           deadline: setTimeout(() => cancelCinematic(room), CINEMATIC_LOAD_WINDOW) };
+        room.game = null;
         room.cinematic.deadline.unref();
         for (const member of room.players.values()) {
           member.ready = false;
@@ -460,6 +587,13 @@ export function attachRooms(server) {
     let count = 0;
     socket.on("message", (raw, binary) => {
       if (binary) return;
+      let request;
+      try { request = JSON.parse(raw); } catch { request = null; }
+      // Tráfego da fase (estado e eventos dos jogadores) tem limite próprio, bem mais alto.
+      if (request && typeof request === "object" && request.id === undefined && request.g && typeof request.g === "object") {
+        relayGame(socket, request.g);
+        return;
+      }
       const now = performance.now();
       if (now - rateWindow >= 10_000) {
         rateWindow = now;
@@ -469,8 +603,6 @@ export function attachRooms(server) {
         socket.close(1008, "Muitas mensagens");
         return;
       }
-      let request;
-      try { request = JSON.parse(raw); } catch { return; }
       if (!Number.isSafeInteger(request?.id)) return;
       try {
         const data = dispatch(socket, request);
@@ -493,6 +625,7 @@ export function attachRooms(server) {
       player.socket = null;
       player.ping = null;
       player.ready = false;
+      leaveGame(room, player);
       if (room.cinematic && !room.cinematic.startAt) room.cinematic.ready.delete(player.id);
       player.expiry = setTimeout(() => remove(room, player), RECONNECT_WINDOW);
       publish(room);

@@ -1,4 +1,4 @@
-export function createLevelMission(root) {
+export function createLevelMission(root, onComplete) {
   const fields = [...root.querySelectorAll("[data-mission]")];
   const panels = root.querySelectorAll(".level-mission, .journal-page");
   let completed = false;
@@ -10,9 +10,11 @@ export function createLevelMission(root) {
   };
   for (const field of fields) field.textContent = briefing[field.dataset.mission];
 
-  return function completeTraversal() {
+  // `remote` indica que outro jogador concluiu o objetivo: vale para todos e não é anunciado de volta.
+  return function completeTraversal(remote = false) {
     if (completed) return;
     completed = true;
+    if (remote !== true) onComplete?.();
     for (const panel of panels) panel.setAttribute("data-mission-complete", "");
     for (const field of fields) {
       if (field.dataset.mission === "status") field.textContent = "Objetivo concluído";

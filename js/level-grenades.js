@@ -27,8 +27,9 @@ const grenadeEffects = {
 export function createLevelGrenades() {
   let grenades = [];
 
-  function throwGrenade(type, image, plan) {
-    grenades.push({ type, image, plan, age: 0 });
+  // `age` adianta a animação de arremessos vindos de outro jogador, compensando o atraso da rede.
+  function throwGrenade(type, image, plan, age = 0) {
+    grenades.push({ type, image, plan, age });
   }
 
   function step(delta) {

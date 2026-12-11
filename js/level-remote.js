@@ -1,0 +1,265 @@
+// Jogadores remotos da fase. Cada um é simulado com as mesmas regras de movimento do jogador local
+// (aceleração, derrapagem, giro do corpo, passos) a partir das entradas recebidas, e corrigido
+// continuamente pela posição real. Assim a animação fica fiel e suave mesmo com pacotes espaçados.
+// Eles são desenhados como "atores" da cena, por isso só aparecem dentro do cone de visão local.
+
+import { aimDrawTime, followBody, followHeading, soften, worldAimHeading } from "./level-aim.js";
+import { movementPace, stancePace, updateTravel } from "./level-motion.js";
+import { grenadeThrow, knifeAction, reloadAction } from "./level-player-art.js";
+import { playLevelSound } from "./level-sound.js";
+
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+// Distância máxima, em unidades da fase, em que cada som ainda é audível.
+const hearing = { fire: 2700, knife: 950, soft: 560, heavy: 860, aim: 460, reload: 460 };
+// Sons de porta reaproveitam os efeitos existentes: [som, velocidade, força].
+const doorSounds = { select: ["aim", 1.25, .55], back: ["aim", .8, .5], open: ["heavy", .7, .55], confirm: ["heavy", .55, .85] };
+const staleAfter = 7000;
+const fallbackWeapon = "usp-s";
+
+export function createRemoteCrew({ playerArt, combat, grenades, groundY, listener }) {
+  const members = new Map();
+  let lights = [];
+  let clock = 0;
+
+  // Volume pela distância, pan pelo lado e abafamento por distância ou por paredes de permeio.
+  function hear(kind, strength, rate, x, inside) {
+    const me = listener();
+    const sameSpace = inside === me.inside;
+    const distance = Math.abs(x - me.x) + (sameSpace ? 0 : 520);
+    const reach = hearing[kind] ?? 600;
+    if (distance >= reach) return;
+    const closeness = 1 - distance / reach;
+    const volume = closeness ** 1.7 * (sameSpace ? 1 : .42);
+    if (volume < .012) return;
+    playLevelSound(kind, strength * volume, rate, {
+      pan: sameSpace ? clamp((x - me.x) / 760, -1, 1) * .85 : 0,
+      cutoff: sameSpace ? 1800 + 16000 * closeness ** 1.5 : 1500,
+    });
+  }
+
+  function create({ id, name, character }) {
+    const player = {
+      character, x: 0, y: groundY, facing: 1, direction: 0, grounded: true, running: false, crouched: false,
+      aiming: false, weaponHeading: .14, aimAge: aimDrawTime, lookHeading: .14, lookTilt: .14, headPitch: 0,
+      targetFacing: 1, bodyTurn: null, aimSlowdown: 0, crouchSlowdown: 0, movePenalty: 0, gait: .24,
+      runBlend: 0, speed: 0, turn: null, attack: null, actionLock: 0,
+      survival: { weapon: fallbackWeapon }, preparingGrenade: null, grenadeRaisedAt: null,
+    };
+    const remote = {
+      id, name, character, inside: false, seen: false, heardAt: performance.now(), player,
+      net: { at: 0, x: 0, speed: 0, input: 0, running: false, crouched: false, aiming: false,
+        weaponHeading: .14, lookHeading: .14, lookTilt: .14, targetFacing: 1, grenade: "" },
+    };
+    remote.actor = { draw: (ctx, frame) => draw(remote, ctx, frame) };
+    return remote;
+  }
+
+  function draw(remote, ctx, frame) {
+    const { player } = remote;
+    playerArt.draw(ctx, player, frame, lights);
+    const eyes = playerArt.eyes(player, frame.time, frame.reduceMotion);
+    ctx.save();
+    ctx.font = "13px Georgia, serif";
+    ctx.textAlign = "center";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(6,3,6,.85)";
+    ctx.fillStyle = "#e6d3c2";
+    ctx.globalAlpha = .88;
+    const x = eyes.x - frame.cameraX;
+    const y = eyes.y - frame.cameraY - 30;
+    ctx.strokeText(remote.name, x, y);
+    ctx.fillText(remote.name, x, y);
+    ctx.restore();
+  }
+
+  function applyState(remote, s, delay) {
+    const { net, player } = remote;
+    net.at = clock - delay;
+    net.x = s.x;
+    net.speed = s.v;
+    net.input = s.i;
+    net.running = s.r;
+    net.crouched = s.c;
+    net.aiming = s.a;
+    net.weaponHeading = s.wh;
+    net.lookHeading = s.lh;
+    net.lookTilt = s.lt;
+    net.targetFacing = s.tf;
+    net.grenade = s.pg;
+    remote.inside = s.in;
+    remote.heardAt = performance.now();
+    if (s.w) player.survival.weapon = s.w;
+    if (!remote.seen) {
+      remote.seen = true;
+      player.x = s.x;
+      player.facing = player.targetFacing = s.f;
+      player.lookHeading = s.lh;
+      player.lookTilt = s.lt;
+      player.headPitch = clamp(s.lt, -.32, .29);
+      player.weaponHeading = s.wh;
+    }
+  }
+
+  function step(remote, delta) {
+    const { player: p, net: n } = remote;
+    const action = p.attack;
+    const knife = action?.kind === "knife";
+    const throwing = action?.kind === "throw";
+    const healing = action?.kind === "heal";
+    const reloading = action?.kind === "reload";
+    const planted = knife || throwing;
+    const grenadeReady = n.grenade && !throwing ? n.grenade : null;
+    const handsOccupied = planted || healing || reloading || Boolean(grenadeReady);
+
+    if (Boolean(grenadeReady) !== Boolean(p.preparingGrenade)) p.grenadeRaisedAt = grenadeReady ? clock : null;
+    p.preparingGrenade = grenadeReady;
+
+    const direction = planted ? 0 : n.input;
+    p.crouched = throwing ? action.crouched : !planted && !healing && n.crouched;
+    const limit = stancePace(p, (n.aiming && !planted) || reloading || Boolean(grenadeReady), p.crouched, delta);
+    p.running = Boolean(direction && limit === Infinity && !action && n.running);
+    let facingChanged = false;
+    if (!planted && p.targetFacing !== n.targetFacing) {
+      p.targetFacing = n.targetFacing;
+      facingChanged = true;
+    }
+    const runPace = direction === p.targetFacing ? movementPace.run : movementPace.backpedal;
+    const pace = Math.min(limit, p.running ? runPace : movementPace.walk);
+    if (planted) {
+      p.speed = 0;
+      p.turn = null;
+    } else {
+      updateTravel(p, direction, pace, facingChanged, delta);
+    }
+
+    // A simulação move o personagem; a posição recebida o puxa de volta para não haver desvio.
+    p.x += p.speed * delta;
+    const expected = n.x + n.speed * clamp(clock - n.at, 0, .25);
+    const error = expected - p.x;
+    if (Math.abs(error) > 420) p.x = expected;
+    else p.x += error * (1 - Math.exp(-delta * 9));
+
+    const distance = Math.abs(p.speed) * delta;
+    p.direction = distance > .001 ? Math.sign(p.speed) : direction;
+    p.runBlend = soften(p.runBlend, Number(p.running), 12, delta);
+    const stepLength = p.crouched ? 122 : p.aiming ? 142
+      : 158 + p.runBlend * (p.direction === p.facing ? 50 : 25);
+    if (!p.turn && distance > 0) {
+      const phase = p.gait + distance / stepLength;
+      if (Math.floor(phase * 2) > Math.floor(p.gait * 2)) {
+        const heavy = p.running && Math.abs(p.speed) > movementPace.walk * 1.15;
+        const strength = p.crouched ? .62 : .74 + .26 * Math.min(1, Math.abs(p.speed) / movementPace.walk);
+        hear(heavy ? "heavy" : "soft", strength, Math.floor(phase * 2) % 2 === 0 ? .97 : 1.035, p.x, remote.inside);
+      }
+      p.gait = phase % 1;
+    }
+
+    p.lookHeading = followHeading(p.lookHeading, n.lookHeading, delta);
+    p.lookTilt = followHeading(p.lookTilt, n.lookTilt, delta);
+    p.headPitch = clamp(p.lookTilt, -.32, .29);
+    followBody(p, delta);
+
+    const wantsAim = n.aiming && !handsOccupied;
+    if (wantsAim !== p.aiming) {
+      if (wantsAim) {
+        p.aimAge = 0;
+        p.weaponHeading = worldAimHeading(.92, p.facing);
+        hear("aim", 1, 1, p.x, remote.inside);
+      }
+      p.aiming = wantsAim;
+    }
+    if (p.aiming) {
+      const settle = Math.max(0, aimDrawTime - p.aimAge);
+      p.aimAge = Math.min(aimDrawTime, p.aimAge + delta);
+      if (settle < delta) p.weaponHeading = followHeading(p.weaponHeading, n.weaponHeading, delta - settle);
+    }
+
+    if (action) {
+      const previous = action.age;
+      action.age += delta;
+      if (knife && previous < action.cue && action.age >= action.cue) hear("knife", 1, 1, p.x, remote.inside);
+      if (throwing && previous < action.cue && action.age >= action.cue) {
+        grenades.throwGrenade(action.type, playerArt.itemImage(action.type), action.plan);
+      }
+      if (reloading) {
+        if (previous < .26 && action.age >= .26) hear("reload", .74, .84, p.x, remote.inside);
+        if (previous < .68 && action.age >= .68) hear("reload", 1, 1.16, p.x, remote.inside);
+        if (previous < .84 && action.age >= .84) hear("reload", .64, 1.4, p.x, remote.inside);
+      }
+      if (action.age >= action.duration) p.attack = null;
+    }
+  }
+
+  function event(id, e, delay) {
+    const remote = members.get(id);
+    if (!remote?.seen) return;
+    const p = remote.player;
+    switch (e.e) {
+      case "fire":
+        combat.fire({ x: e.ox, y: e.oy }, e.dir, groundY, e.hd);
+        p.attack = { kind: "fire", age: 0, duration: .27, heading: e.hd };
+        hear("fire", 1, 1, e.ox, remote.inside);
+        break;
+      case "knife":
+        p.targetFacing = p.facing = e.f;
+        p.bodyTurn = null;
+        p.speed = 0;
+        p.turn = null;
+        p.attack = { kind: "knife", age: Math.min(delay, knifeAction.cue - .001), ...knifeAction };
+        break;
+      case "reload":
+        p.attack = { kind: "reload", age: 0, ...reloadAction };
+        break;
+      case "heal":
+        p.attack = { kind: "heal", age: 0, duration: 1.08, cue: .66, item: { type: e.item } };
+        break;
+      case "throw":
+        p.targetFacing = p.facing = e.f;
+        p.bodyTurn = null;
+        p.preparingGrenade = null;
+        p.attack = {
+          kind: "throw", age: Math.min(delay, grenadeThrow.cue - .001), ...grenadeThrow,
+          crouched: e.cr, raisedFor: e.rf, travel: e.tr, type: e.gt,
+          plan: { origin: { x: e.plan.ox, y: e.plan.oy }, landingX: e.plan.lx, floor: e.plan.fl, arc: e.plan.arc, duration: e.plan.du },
+        };
+        break;
+      case "door": {
+        const [kind, rate, strength] = doorSounds[e.s] ?? doorSounds.back;
+        hear(kind, strength, rate, e.x, false);
+        break;
+      }
+    }
+  }
+
+  return {
+    add(info) {
+      if (!info?.id) return;
+      members.set(info.id, create({ id: info.id, name: info.name || "Aliado", character: info.character ?? "dante" }));
+    },
+    remove(id) {
+      const name = members.get(id)?.name;
+      members.delete(id);
+      return name;
+    },
+    clear() { members.clear(); },
+    nameOf: id => members.get(id)?.name,
+    state(id, s, delay) {
+      const remote = members.get(id);
+      if (remote) applyState(remote, s, delay);
+    },
+    event,
+    update(delta, time) {
+      clock = time;
+      for (const remote of members.values()) if (remote.seen) step(remote, delta);
+    },
+    setLights(next) { lights = next; },
+    // Atores visíveis para quem está no mesmo ambiente (fora ou dentro do prédio).
+    visible(inside) {
+      const limit = performance.now() - staleAfter;
+      return [...members.values()].filter(remote => remote.seen && remote.inside === inside && remote.heardAt > limit)
+        .map(remote => remote.actor);
+    },
+    get active() { return members.size > 0; },
+  };
+}
