@@ -13,16 +13,6 @@
 .room-dialog[open]::backdrop { animation: room-backdrop-in 340ms ease-out both; }
 .room-dialog [hidden] { display: none; }
 .room-dialog .game-panel { position: relative; }
-.room-cancel-link {
-  position: absolute;
-  left: clamp(1.18rem, 5vw, 2rem);
-  bottom: clamp(1.18rem, 5vw, 2rem);
-  padding: .42rem .65rem;
-  border: 1px solid #7b5f52;
-  color: #dfc4ac;
-  background: #29191d;
-}
-.room-cancel-link:hover { color: #fff1db; border-color: #c38770; }
 
 .room-fields {
   display: grid;
@@ -106,7 +96,7 @@
   color: #ead0bb;
   font: inherit;
   background: #322124;
-  cursor: pointer;
+  cursor: var(--cursor-pointer);
 }
 
 .room-form-status {
@@ -139,7 +129,7 @@
 }
 .room-dialog[data-connection="linked"] .room-signal i { opacity: 1; background: #d98b6b; }
 .room-dialog .game-dialog-actions { flex-wrap: wrap; }
-.room-dialog button:disabled { opacity: .53; cursor: default; }
+.room-dialog button:disabled { opacity: .53; cursor: var(--cursor-disabled); }
 
 .game-dialog#public-rooms-dialog { width: min(47rem, calc(100vw - 1.5rem)); }
 .public-room-empty { padding: 1.4em; color: #bfa99b; text-align: center; }

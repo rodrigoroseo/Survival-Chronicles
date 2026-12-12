@@ -32,14 +32,8 @@
     );
   }
 
-  const frames = new ResizeObserver((entries) => {
-    for (const { target } of entries) {
-      const { offsetWidth: width, offsetHeight: height } = target;
-      if (!width || !height) continue;
-      const svg = panelSVG(width, height, 36, "none");
-      target.style.setProperty("--game-frame", `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`);
-    }
-  });
-  document.querySelectorAll("[data-game-frame]").forEach((element) => frames.observe(element));
-  window.SCUIFrame = { notched, panelSVG, observe: (element) => frames.observe(element) };
+  // O CSS mantém as quatro cantoneiras fixas e repete os frisos a qualquer altura.
+  const frame = panelSVG(76, 76, 36, "none");
+  document.documentElement.style.setProperty("--game-frame", `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(frame)}")`);
+  window.SCUIFrame = { notched, panelSVG };
 })();

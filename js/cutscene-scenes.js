@@ -1,5 +1,4 @@
-// The rendered video and its edited audio tracks share the same 60-second timeline.
-const duration = 60;
+import { videoSeconds as duration } from "../shared/cinematic.js";
 
 window.SCCutsceneIntro = {
   duration,

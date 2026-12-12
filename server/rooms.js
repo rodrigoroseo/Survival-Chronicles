@@ -4,6 +4,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { ROOM_ALPHABET, normalizeRoomCode, PLAYER_LIMIT, FIRST_STAGE } from "../shared/rooms.js";
 import { LEVEL_WORLD_KEYS } from "../shared/level-net.js";
 import { inventoryCatalog } from "../shared/starting-kit.js";
+import { openingMapSeconds, perspectiveSeconds, skipMajority, videoSeconds } from "../shared/cinematic.js";
 
 const FIREARMS = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].firearm));
 const HERBS = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot === "herb"));
@@ -59,6 +60,9 @@ const GAME_CHARACTERS = ["dante", "elisa", "marcos", "julia"];
 const QUEUE_WINDOW = 120_000;
 const CINEMATIC_LOAD_WINDOW = 180_000;
 const CINEMATIC_LEAD = 2600;
+const SKIP_LEAD = 1100;
+const VOTE_OPEN_MS = openingMapSeconds * 1000;
+const VOTE_CLOSE_MS = (openingMapSeconds + videoSeconds * 2 + perspectiveSeconds) * 1000;
 const DEFERRED = Symbol("waiting for admission");
 const BROWSER_COOKIE = "sc_room_browser";
 
@@ -95,10 +99,17 @@ function inProgress(room) {
 }
 
 function roomState(room, player) {
+  const round = room.cinematic;
+  const players = roster(room);
+  const total = players.filter(member => member.inGame).length;
   return {
-    code: room.code, name: room.name, host: room.host, players: roster(room), inProgress: inProgress(room),
-    cinematic: room.cinematic ? { id: room.cinematic.id, startAt: room.cinematic.startAt,
-      loaded: room.cinematic.ready.size, total: [...room.players.values()].filter(member => member.inGame).length } : null,
+    code: room.code, name: room.name, host: room.host, players, inProgress: total > 0,
+    cinematic: round ? {
+      id: round.id, startAt: round.startAt, loaded: round.ready.size,
+      total,
+      vote: { count: round.votes.size, required: skipMajority(total), mine: round.votes.has(player.id), passed: round.skip,
+        ready: round.levelReady.size, levelAt: round.levelAt },
+    } : null,
     settings: { public: room.public, password: Boolean(room.password), waitlist: room.waitlist },
     queue: room.host === player.id ? [...room.queue.values()].map(({ id, name, socket }) => ({ id, name, ping: socket.rtt })) : [],
   };
@@ -189,10 +200,30 @@ export function attachRooms(server) {
     if (!members.length) {
       clearTimeout(round.deadline);
       room.cinematic = null;
-    } else if (!round.startAt && members.every(member => member.socket && round.ready.has(member.id))) {
+      return;
+    }
+    if (!round.startAt && members.every(member => member.socket && round.ready.has(member.id))) {
       clearTimeout(round.deadline);
       round.startAt = Date.now() + CINEMATIC_LEAD;
     }
+    if (voteIsOpen(round) && round.votes.size >= skipMajority(members.length)) round.skip = true;
+    if (round.skip && !round.levelAt && members.every(member => member.socket && round.levelReady.has(member.id))) {
+      round.levelAt = Date.now() + SKIP_LEAD;
+    }
+  }
+
+  function voteIsOpen(round) {
+    if (!round.startAt || round.skip) return false;
+    const elapsed = Date.now() - round.startAt;
+    return elapsed >= VOTE_OPEN_MS && elapsed < VOTE_CLOSE_MS;
+  }
+
+  function removeCinematicMember(room, id) {
+    const round = room.cinematic;
+    round?.ready.delete(id);
+    round?.votes.delete(id);
+    round?.levelReady.delete(id);
+    reconcileCinematic(room);
   }
 
   function roomListing(room, socket) {
@@ -243,8 +274,7 @@ export function attachRooms(server) {
     leaveGame(room, player);
     room.players.delete(player.id);
     settleGame(room);
-    room.cinematic?.ready.delete(player.id);
-    reconcileCinematic(room);
+    removeCinematicMember(room, player.id);
     if (!room.players.size) {
       rooms.delete(room.code);
       for (const candidate of room.queue.values()) rejectCandidate(candidate, "ROOM_MISSING", "A sala foi encerrada.");
@@ -536,26 +566,40 @@ export function attachRooms(server) {
           player.inGame = false;
           leaveGame(room, player);
           settleGame(room);
-          room.cinematic?.ready.delete(player.id);
-          reconcileCinematic(room);
+          removeCinematicMember(room, player.id);
           publish(room);
         }
         break;
-      case "cinematic-ready": {
+      case "cinematic-ready":
+      case "cinematic-level-ready":
+      case "cinematic-vote": {
         const round = room.cinematic;
         if (!round || fields.roundId !== round.id || !player.inGame) {
           throw new RoomError("INVALID_ROUND", "Este carregamento não pertence à partida atual.");
         }
-        if (!round.ready.has(player.id)) {
-          round.ready.add(player.id);
-          reconcileCinematic(room);
-          publish(room);
+        if (action === "cinematic-vote") {
+          if (!voteIsOpen(round) || typeof fields.vote !== "boolean") {
+            throw new RoomError("VOTE_CLOSED", "A votação para pular a cutscene não está aberta.");
+          }
+          if (round.votes.has(player.id) === fields.vote) break;
+          if (fields.vote) round.votes.add(player.id);
+          else round.votes.delete(player.id);
+        } else {
+          const ready = action === "cinematic-ready" ? round.ready : round.levelReady;
+          if (ready.has(player.id)) break;
+          ready.add(player.id);
         }
+        reconcileCinematic(room);
+        publish(room);
         break;
       }
       case "level-join": {
         if (!player.inGame) throw new RoomError("INVALID", "A partida ainda não começou para você.");
-        const game = (room.game ??= { startedAt: Date.now(), members: new Map(), world: {} });
+        const round = room.cinematic;
+        if (round?.skip && (!round.levelAt || Date.now() < round.levelAt)) {
+          throw new RoomError("LEVEL_WAITING", "Aguarde o carregamento dos outros jogadores.");
+        }
+        const game = (room.game ??= { startedAt: round?.levelAt ?? Date.now(), members: new Map(), world: {} });
         const state = game.members.get(player.id)?.state ?? null;
         game.members.set(player.id, { state });
         gamecast(room, { type: "game", k: "join", id: player.id, name: player.name, character: player.character,
@@ -580,7 +624,8 @@ export function attachRooms(server) {
         const characters = [...room.players.values()].map((member) => member.character);
         if (new Set(characters).size !== characters.length) throw new RoomError("CHARACTER_TAKEN", "Escolham personagens diferentes antes de iniciar.");
         for (const candidate of room.queue.values()) rejectCandidate(candidate, "ROOM_STARTED", "A partida começou antes da aprovação.");
-        room.cinematic = { id: randomUUID(), startAt: null, ready: new Set(),
+        room.cinematic = { id: randomUUID(), startAt: null, ready: new Set(), votes: new Set(),
+          levelReady: new Set(), skip: false, levelAt: null,
           deadline: setTimeout(() => cancelCinematic(room), CINEMATIC_LOAD_WINDOW) };
         room.game = null;
         room.cinematic.deadline.unref();
@@ -664,7 +709,9 @@ export function attachRooms(server) {
         broadcast(room, { type: "voice", k: "tx", id: player.id, speaking: false, radio: false }, socket);
       }
       leaveGame(room, player);
-      if (room.cinematic && !room.cinematic.startAt) room.cinematic.ready.delete(player.id);
+      const round = room.cinematic;
+      if (round && !round.startAt) round.ready.delete(player.id);
+      if (round && !round.levelAt) round.levelReady.delete(player.id);
       player.expiry = setTimeout(() => remove(room, player), RECONNECT_WINDOW);
       publish(room);
     });

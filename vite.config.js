@@ -8,6 +8,11 @@ export default defineConfig({
       input: Object.fromEntries(
         ["index", "lobby", "camp", "cutscene", "level-1"].map((page) => [page, fileURLToPath(new URL(page + ".html", import.meta.url))]),
       ),
+      output: {
+        codeSplitting: {
+          groups: [{ name: "phaser", test: /[\\/]node_modules[\\/]phaser[\\/]/ }],
+        },
+      },
     },
   },
 });

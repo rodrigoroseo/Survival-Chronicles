@@ -26,6 +26,9 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
   let fullscreenNative = false;
   let autoFullscreen = true;
   let pendingFullscreen = false;
+  let microphonePrompt = false;
+  let offerFullscreenRestore = false;
+  let fullscreenRestore = false;
   let keyboardLockMode = "";
   let leaving = false;
   let notice;
@@ -46,13 +49,15 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
   function fullscreenState() {
     const element = document.fullscreenElement || document.webkitFullscreenElement;
     const native = !element && (window.fullScreen === true || fullscreenDisplay.matches === true);
-    return { active: Boolean(element) || native, native, busy: pendingFullscreen };
+    const active = Boolean(element) || native;
+    return { active, native, busy: pendingFullscreen, restore: !active && offerFullscreenRestore };
   }
 
   function setFullscreenState(state) {
-    const changed = fullscreen !== state.active || fullscreenNative !== state.native;
+    const changed = fullscreen !== state.active || fullscreenNative !== state.native || fullscreenRestore !== state.restore;
     fullscreen = state.active;
     fullscreenNative = state.native;
+    fullscreenRestore = Boolean(state.restore);
     const label = state.native ? "Sair da tela cheia do navegador (F11)"
       : state.active ? "Sair da tela cheia" : "Entrar em tela cheia";
     fullscreenButton.title = label;
@@ -65,11 +70,14 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
 
   function syncFullscreen() {
     const state = fullscreenState();
-    if (state.active) autoFullscreen = false;
+    if (state.active) {
+      autoFullscreen = false;
+      offerFullscreenRestore = false;
+    }
     const keyboard = navigator.keyboard;
     const appFullscreen = state.active && !state.native;
     const inLevel = document.getElementById("level-scene") || (levelOneView && !levelOneView.hidden);
-    const lockMode = appFullscreen ? (inLevel ? "level" : "escape") : "";
+    const lockMode = appFullscreen && !microphonePrompt ? (inLevel ? "level" : "escape") : "";
     if (keyboard?.lock && keyboardLockMode !== lockMode) {
       keyboardLockMode = lockMode;
       if (lockMode) {
@@ -111,7 +119,7 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
   }
 
   async function changeFullscreen(enter, manual = false) {
-    if (pendingFullscreen) return;
+    if (pendingFullscreen || microphonePrompt) return;
     const state = fullscreenState();
     if (state.native) {
       if (manual) showNotice("Use F11 para sair da tela cheia do navegador.");
@@ -141,6 +149,22 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
       if (manual) showNotice("A tela cheia foi bloqueada pelo navegador. Você também pode usar F11.");
     } finally {
       pendingFullscreen = false;
+      syncFullscreen();
+    }
+  }
+
+  async function withMicrophonePrompt(request) {
+    const wasFullscreen = fullscreenState().active;
+    microphonePrompt = true;
+    syncFullscreen();
+    try {
+      return await request();
+    } finally {
+      microphonePrompt = false;
+      if (wasFullscreen && !fullscreenState().active && navigator.userActivation?.isActive) {
+        await changeFullscreen(true);
+      }
+      if (wasFullscreen && !fullscreenState().active) offerFullscreenRestore = true;
       syncFullscreen();
     }
   }
@@ -177,7 +201,7 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
     });
     function tryAutoFullscreen(event) {
       if (event.type === "keydown" && (event.key === "Escape" || event.key === "F11" || event.ctrlKey || event.altKey || event.metaKey)) return;
-      if (leaving || !autoFullscreen || event.target.closest?.("[data-fullscreen], #btn-exit, #exit-dialog, #back-to-title, #go-to-camp")) return;
+      if (leaving || !autoFullscreen || event.target.closest?.("[data-mic-permission], [data-fullscreen], #btn-exit, #exit-dialog, #back-to-title, #go-to-camp")) return;
       if (navigator.userActivation?.isActive !== false) changeFullscreen(true);
     }
     document.addEventListener("click", tryAutoFullscreen, true);
@@ -216,7 +240,14 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
     if (retry) levelOneView = clearFrame(levelOneView);
     if (levelOneView.hasAttribute("src")) return;
     levelReady = null;
-    levelOneView.src = `level-1.html?embedded=1&preload=1&character=${encodeURIComponent(character)}`;
+    const view = levelOneView;
+    view.src = `level-1.html?embedded=1&preload=1&character=${encodeURIComponent(character)}`;
+    // Um iframe nunca iniciado ou interrompido também precisa oferecer uma tentativa nova.
+    setTimeout(() => {
+      if (view !== levelOneView || levelReady !== null || cutsceneView?.hidden) return;
+      levelReady = false;
+      sendCinematic();
+    }, 45_000);
   }
 
   function warmCommonScene() {
@@ -249,7 +280,12 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
     lobbyView.hidden = !inLobby;
     if (campView) campView.hidden = !inCamp;
     if (cutsceneView) cutsceneView.hidden = !cutscene;
-    if (levelOneView) levelOneView.hidden = !inLevel;
+    if (levelOneView) {
+      levelOneView.hidden = !inLevel;
+      levelOneView.inert = !inLevel;
+      if (inLevel) levelOneView.removeAttribute("aria-hidden");
+      else levelOneView.setAttribute("aria-hidden", "true");
+    }
     if (lobbyWasVisible !== inLobby && lobbyView.hasAttribute("src") && lobbyView.contentWindow) {
       send(lobbyView.contentWindow, "frame-visibility", inLobby);
       if (inLobby) send(lobbyView.contentWindow, "audio-state", audioSettings.get());
@@ -337,7 +373,11 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
     const round = rooms.room?.cinematic;
     if (round?.id !== openingRound.id) return;
     const startsAt = round.startAt && openingRound.offset !== undefined ? round.startAt - openingRound.offset : null;
-    send(cutsceneView.contentWindow, "cinematic-state", { ...round, startsAt, levelReady });
+    const phaseStartsAt = round.vote?.levelAt && openingRound.offset !== undefined
+      ? round.vote.levelAt - openingRound.offset : null;
+    send(cutsceneView.contentWindow, "cinematic-state", {
+      ...round, startsAt, phaseStartsAt, levelReady, connected: rooms.connected, votePending: openingRound.votePending,
+    });
   }
 
   function reportReady() {
@@ -350,9 +390,37 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
     });
   }
 
+  function reportLevelReady() {
+    const round = openingRound;
+    if (!round || levelReady !== true || round.levelReported || !rooms.connected
+      || !location.hash.startsWith("#cutscene/") || rooms.room?.cinematic?.id !== round.id) return;
+    round.levelReported = true;
+    rooms.action("cinematic-level-ready", { roundId: round.id }).catch(() => {
+      round.levelReported = false;
+      if (openingRound === round && rooms.connected) setTimeout(reportLevelReady, 750);
+    });
+  }
+
+  function voteCinematic(value) {
+    const round = openingRound;
+    if (!round || value?.roundId !== round.id || typeof value.vote !== "boolean" || round.votePending) return;
+    round.votePending = true;
+    sendCinematic();
+    rooms.action("cinematic-vote", value).catch(error => {
+      if (openingRound === round) showNotice(error.message);
+    }).finally(() => {
+      round.votePending = false;
+      if (openingRound === round) sendCinematic();
+    });
+  }
+
   function syncCinematic() {
     if (!rooms.connected) {
-      if (openingRound) openingRound.reported = false;
+      if (openingRound) {
+        openingRound.reported = false;
+        openingRound.levelReported = false;
+        sendCinematic();
+      }
       return;
     }
     const round = rooms.room?.cinematic;
@@ -377,6 +445,7 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
     }
     sendCinematic();
     reportReady();
+    reportLevelReady();
   }
 
   if (lobbyView) {
@@ -418,6 +487,7 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
       if (event.source === lobbyView?.contentWindow && message.value.kind === "lobby") lobbyReady = true;
       if (event.source === levelOneView?.contentWindow && message.value.kind === "level") {
         levelReady = message.value.success;
+        reportLevelReady();
         sendCinematic();
       }
       updateLoader();
@@ -438,6 +508,9 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
           reportReady();
         }
         break;
+      case "cinematic-vote":
+        if (view === cutsceneView) voteCinematic(message.value);
+        break;
       case "preload-level":
         if (view === cutsceneView && openingRound) prepareLevel(openingRound.character, message.value === "retry");
         break;
@@ -446,8 +519,9 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
         break;
       case "interaction":
         window.SCAudio?.startMusic();
+        window.SCVoice?.unlockAudio?.();
         if (view === campView) window.SCCampSound?.unlock();
-        if (autoFullscreen && navigator.userActivation?.isActive !== false) changeFullscreen(true);
+        if (autoFullscreen && !message.value?.microphone && navigator.userActivation?.isActive !== false) changeFullscreen(true);
         break;
       case "audio-setting":
         audioSettings.update(message.value);
@@ -469,6 +543,12 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
         break;
       case "level-1":
         if (view === cutsceneView && levelOneView && rooms.hasSession) {
+          const { vote } = rooms.room?.cinematic ?? {};
+          if (vote?.passed && (levelReady !== true || !vote.levelAt
+            || Date.now() + (openingRound?.offset ?? 0) < vote.levelAt)) {
+            sendCinematic();
+            break;
+          }
           const levelCharacter = location.hash.slice("#cutscene/".length);
           history.replaceState({ ...history.state, levelCharacter }, "", "#level-1");
           showCurrentScreen();
@@ -512,6 +592,9 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
     cinematicLoaded(roundId) {
       if (embedded) send(window.parent, "cinematic-loaded", roundId);
     },
+    voteCinematic(roundId, vote) {
+      if (embedded) send(window.parent, "cinematic-vote", { roundId, vote });
+    },
     preloadLevel(retry = false) {
       if (embedded) send(window.parent, "preload-level", retry ? "retry" : null);
     },
@@ -535,6 +618,8 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
       }
     },
     toggleFullscreen,
+    withMicrophonePrompt,
+    canRestoreFullscreen: () => fullscreenRestore,
     updateAudio,
     playInventory(action) {
       if (embedded) send(window.parent, "inventory-sound", action);
@@ -592,9 +677,8 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
   window.addEventListener("keydown", (event) => {
     if (event.key.toLowerCase() !== "m" || event.repeat || event.ctrlKey || event.metaKey || event.altKey
       || event.target?.closest?.("input, textarea, [contenteditable]")) return;
-    const { music, effects } = audioSettings.get();
-    const muted = !(music.muted && effects.muted);
-    updateAudio({ music: { muted }, effects: { muted } });
+    const muted = !audioSettings.get().master.muted;
+    updateAudio({ master: { muted } });
     showNotice(muted ? "Som: desligado (M)" : "Som: ligado (M)");
   });
 
@@ -602,7 +686,9 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
     send(window.parent, "mounted");
     function reportInteraction(event) {
       if (event.type === "keydown" && (event.key === "Escape" || event.key === "F11" || event.ctrlKey || event.altKey || event.metaKey)) return;
-      if (!event.target.closest?.("[data-fullscreen], #back-to-title, #go-to-camp")) send(window.parent, "interaction");
+      if (!event.target.closest?.("[data-fullscreen], #back-to-title, #go-to-camp")) {
+        send(window.parent, "interaction", { microphone: Boolean(event.target.closest?.("[data-mic-permission]")) });
+      }
     }
     document.addEventListener("click", reportInteraction, true);
     document.addEventListener("keydown", reportInteraction, true);

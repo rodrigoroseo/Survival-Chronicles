@@ -38,6 +38,12 @@ const meleeArt = {
   crowbar: { src: crowbarImage, grip: [55, 155], scale: .24, angle: Math.PI / 4, reach: 43 },
   shovel: { src: shovelImage, grip: [145, 60], scale: .26, angle: -3 * Math.PI / 4, reach: 44 },
 };
+const wearableIds = Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot || inventoryCatalog[id].firearm);
+export const playerImageSources = [
+  ...Object.values(meleeArt).map(gear => gear.src),
+  ...wearableIds.map(itemSprite),
+  ...characters.map(character => character.image),
+];
 
 function rotate([x, y], [px, py], angle) {
   const c = Math.cos(angle);
@@ -391,8 +397,7 @@ function paintSkid(ctx, x, y, turn) {
 export async function createLevelPlayer(loadImage) {
   const [melee, wearables, sheets] = await Promise.all([
     Promise.all(Object.entries(meleeArt).map(async ([id, gear]) => [id, { ...gear, image: await loadImage(gear.src) }])),
-    Promise.all(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot || inventoryCatalog[id].firearm)
-      .map(async id => [id, await loadImage(itemSprite(id))])),
+    Promise.all(wearableIds.map(async id => [id, await loadImage(itemSprite(id))])),
     Promise.all(characters.map(async ({ id, image }) => [id, await loadImage(image)])),
   ]);
   const atlases = Object.fromEntries(sheets);

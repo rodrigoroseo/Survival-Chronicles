@@ -1,5 +1,6 @@
 import { normalizeRoomCode } from "../shared/rooms.js";
 import { renderRoomListing } from "./room-listing.js";
+import { bindRoomSecret } from "./room-secret.js";
 import "./rooms.js";
 
 const rooms = window.SCRooms;
@@ -16,6 +17,9 @@ const revealCode = document.getElementById("join-code-reveal");
 const roomPreview = document.getElementById("join-room-preview");
 const previewStatus = join.querySelector(".join-room-preview-status");
 const passwordField = document.getElementById("join-password-field");
+const passCode = joinForm.elements.roomSecret;
+const setCodeVisible = bindRoomSecret(codeField, revealCode, "código da sala");
+const setPassVisible = bindRoomSecret(passCode, document.getElementById("join-passcode-reveal"), "senha da sala");
 const nameKey = "sc_player_name";
 let activeRequest = null;
 let previewVersion = 0;
@@ -37,25 +41,21 @@ document.getElementById("btn-join").addEventListener("click", () => openJoin());
 
 function requirePassword(required) {
   passwordField.hidden = !required;
-  joinForm.elements.password.disabled = !required;
-  joinForm.elements.password.required = required;
-  if (!required) joinForm.elements.password.value = "";
+  passCode.disabled = !required;
+  passCode.required = required;
+  if (!required) {
+    passCode.value = "";
+    setPassVisible(false);
+  }
 }
 
 export function openJoin(room) {
   codeField.value = room?.code || "";
   setCodeVisible(false);
-  joinForm.elements.password.value = "";
   requirePassword(false);
   show(join);
   refreshPreview(room);
-  if (room) (room.password ? joinForm.elements.password : joinForm.elements.playerName).focus();
-}
-
-function setCodeVisible(visible) {
-  codeField.type = visible ? "text" : "password";
-  revealCode.setAttribute("aria-pressed", String(visible));
-  revealCode.title = visible ? "Ocultar código da sala" : "Mostrar código da sala";
+  if (room) (room.password ? passCode : joinForm.elements.playerName).focus();
 }
 
 function showPreview(room) {
@@ -104,7 +104,6 @@ function refreshPreview(suggestedRoom) {
   }, 180);
 }
 
-revealCode.addEventListener("click", () => setCodeVisible(codeField.type === "password"));
 codeField.addEventListener("input", () => refreshPreview());
 join.addEventListener("close", () => {
   ++previewVersion;
@@ -113,6 +112,7 @@ join.addEventListener("close", () => {
   roomPreview.replaceChildren();
   roomPreview.hidden = true;
   setCodeVisible(false);
+  requirePassword(false);
 });
 
 for (const button of modes) {
@@ -139,8 +139,9 @@ for (const dialog of [create, join]) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (activeRequest || (form === createForm && !saveFields.hidden)) return;
-    const data = Object.fromEntries(new FormData(form));
+    const { roomSecret, ...data } = Object.fromEntries(new FormData(form));
     if (dialog === join) {
+      data.password = roomSecret ?? "";
       data.code = normalizeRoomCode(data.code);
       if (!data.code) {
         status.textContent = "Digite os oito caracteres do código da sala.";
@@ -178,7 +179,7 @@ for (const dialog of [create, join]) {
         if (dialog === join && ["PASSWORD_REQUIRED", "WRONG_PASSWORD"].includes(error.code)) {
           fields.disabled = false;
           requirePassword(true);
-          joinForm.elements.password.focus();
+          passCode.focus();
         }
       }
     } finally {

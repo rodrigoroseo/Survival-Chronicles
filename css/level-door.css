@@ -17,7 +17,7 @@
   box-shadow: 0 0 1rem #d8894433, 0 3px 12px #050407;
   font: 700 .73rem Georgia, serif;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: var(--cursor-pointer);
 }
 .level-door-prompt:hover { border-color: #f6ca87; color: #ffe6c2; }
 .level-door-prompt kbd, .level-lock kbd {
@@ -101,10 +101,10 @@
   color: #cdb397;
   font: .72rem system-ui, sans-serif;
   white-space: nowrap;
-  cursor: pointer;
+  cursor: var(--cursor-pointer);
 }
 .level-lock footer button:hover:not(:disabled), .level-lock footer button:focus-visible { border-color: #c29a6d; color: #fff0d8; }
-.level-lock footer button:disabled { opacity: .5; cursor: default; }
+.level-lock footer button:disabled { opacity: .5; cursor: var(--cursor-disabled); }
 
 @keyframes lock-arrive {
   from { opacity: 0; filter: brightness(1.38); }

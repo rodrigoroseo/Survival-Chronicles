@@ -60,9 +60,19 @@
     <header class="cutscene-toolbar">
       <a id="back-to-title" data-back-page="lobby" href="lobby.html">Voltar ao lobby</a>
       <div class="cutscene-controls">
-        <button type="button" data-audio-options><span aria-hidden="true">⚙</span> Configurações</button>
+        <button type="button" data-audio-options title="Configurações (P)" aria-keyshortcuts="P" data-game-shortcut="P"><span aria-hidden="true">⚙</span> Configurações</button>
         <button class="ui-fullscreen" type="button" data-fullscreen aria-pressed="false" aria-label="Entrar em tela cheia" title="Entrar em tela cheia"><span class="ui-fullscreen-icon" aria-hidden="true"></span></button>
       </div>
+      <aside class="cutscene-vote" id="cutscene-vote" aria-label="Votação da sala" hidden>
+        <div class="cutscene-vote-row">
+          <label>
+            <input class="game-checkbox" type="checkbox" id="cutscene-vote-check" aria-describedby="cutscene-vote-detail">
+            <span>Pular cutscene?</span>
+          </label>
+          <output for="cutscene-vote-check" id="cutscene-vote-count" aria-live="polite"></output>
+        </div>
+        <small id="cutscene-vote-detail"></small>
+      </aside>
     </header>
     <section class="cutscene-overlay" id="cutscene-overlay" aria-label="Controles da cutscene">
       <div class="cutscene-card" data-game-frame>

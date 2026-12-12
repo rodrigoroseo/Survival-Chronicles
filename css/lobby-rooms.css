@@ -27,7 +27,7 @@
   color: #f0ccb2;
   text-align: center;
 }
-.ready:disabled { filter: saturate(.25) brightness(.63); cursor: default; }
+.ready:disabled { filter: saturate(.25) brightness(.63); cursor: var(--cursor-disabled); }
 .player .player-moderation { display: flex; flex: none; gap: .17rem; }
 .player-moderation button, .lobby-waitlist button {
   display: grid;
@@ -40,7 +40,7 @@
   background: linear-gradient(#352127, #1b1116);
 }
 .player-moderation button:hover:not(:disabled), .lobby-waitlist button:hover:not(:disabled) { color: #fff1d1; border-color: #c9846b; }
-.player-moderation button:disabled, .lobby-waitlist button:disabled { opacity: .38; cursor: default; }
+.player-moderation button:disabled, .lobby-waitlist button:disabled { opacity: .38; cursor: var(--cursor-disabled); }
 .player-moderation button:disabled { pointer-events: none; }
 .player-moderation svg { width: .95rem; height: .95rem; fill: none; stroke: currentColor; stroke-width: 1.7; }
 .lobby-waitlist {
@@ -66,12 +66,12 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: .37rem .85rem;
   align-items: center;
-  cursor: pointer;
+  cursor: var(--cursor-pointer);
 }
 .room-setting small { display: block; color: #c0a495; font-size: .79em; font-weight: normal; }
 .room-setting-group > .room-setting, .room-password { grid-column: 1 / -1; }
 .room-settings-readonly .lobby-room-settings { opacity: .68; }
-.lobby-room-settings:disabled .room-setting { cursor: default; }
+.lobby-room-settings:disabled .room-setting { cursor: var(--cursor-disabled); }
 .room-password {
   display: grid;
   gap: .2rem;
@@ -89,7 +89,7 @@
 }
 .room-password-field input::placeholder { color: #b0998d; }
 .room-password-field input:disabled { opacity: .64; }
-.room-settings-readonly [type="submit"] { opacity: .45; cursor: default; }
+.room-settings-readonly [type="submit"] { opacity: .45; cursor: var(--cursor-disabled); }
 .room-code-clipboard { position: fixed; inset: 0 auto auto 0; opacity: 0; pointer-events: none; }
 .room-settings-status { min-height: 1.4em; margin: .55rem 0; color: #e3ad94; font-size: .9em; }
 @media (max-width: 660px) { .lobby-waitlist { flex: 1 1 12rem; } }

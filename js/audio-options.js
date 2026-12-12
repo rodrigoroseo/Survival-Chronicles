@@ -1,5 +1,6 @@
 import "./audio-settings.js";
 import "./ui-frame.js";
+import "./ui-select.js";
 import "./voice.js";
 
 (function () {
@@ -7,7 +8,13 @@ import "./voice.js";
 
   const settings = window.SCAudioSettings;
   const voice = window.SCVoice;
-  const labels = { music: "Música de fundo", effects: "Efeitos sonoros" };
+  // Ordem na tela. O volume geral vem primeiro porque vale para todos os outros sons.
+  const channelInfo = {
+    master: { label: "Volume geral", hint: "Ajusta tudo o que você escuta, incluindo as vozes dos outros jogadores." },
+    music: { label: "Música de fundo" },
+    effects: { label: "Efeitos sonoros" },
+    cutscene: { label: "Cutscenes", hint: "Música, dublagem e efeitos dos vídeos. As transições usam os efeitos sonoros." },
+  };
   const characterNames = {
     dante: "Dante Ribeiro",
     elisa: "Elisa Kazami",
@@ -15,9 +22,15 @@ import "./voice.js";
     julia: "Julia Vargas",
   };
   const permissionText = {
-    prompt: "Permissão do microfone pendente.",
-    denied: "Microfone bloqueado pelo navegador. Libere nas permissões do site.",
+    prompt: "Permita o acesso ao microfone para escolher o dispositivo de entrada.",
+    denied: "O navegador bloqueou o microfone. Libere o acesso nas permissões do site para escolher o dispositivo.",
     unavailable: "Microfone indisponível neste endereço (use localhost ou HTTPS).",
+  };
+  const connectionText = {
+    connected: "Conectado",
+    connecting: "Conectando…",
+    failed: "Falha P2P",
+    offline: "Offline",
   };
 
   const dialog = document.createElement("dialog");
@@ -36,9 +49,9 @@ import "./voice.js";
       </div>
       <form method="dialog" id="audio-settings-pane" role="tabpanel" aria-labelledby="tab-audio-settings">
         <div class="audio-options-channels">
-          ${Object.entries(labels).map(([name, label]) => `
+          ${Object.entries(channelInfo).map(([name, { label, hint }]) => `
             <div class="settings-card audio-channel" data-channel-name="${name}">
-              <label class="settings-card-title" for="audio-volume-${name}">${label}</label>
+              <label class="settings-card-title" for="audio-volume-${name}">${label}${hint ? ` <small>${hint}</small>` : ""}</label>
               <output for="audio-volume-${name}" aria-hidden="true">50%</output>
               <input type="range" id="audio-volume-${name}" min="0" max="100" value="50">
               <label class="audio-channel-mute">
@@ -48,22 +61,29 @@ import "./voice.js";
             </div>
           `).join("")}
         </div>
-        <footer class="game-dialog-actions">
-          <button type="submit" autofocus>Concluir</button>
-        </footer>
       </form>
       <form method="dialog" id="voice-settings-pane" role="tabpanel" aria-labelledby="tab-voice-settings" hidden>
         <div class="audio-options-channels">
           <div class="settings-card voice-card-stack">
-            <div class="voice-card-head">
-              <label class="settings-card-title" for="voice-input-device">Dispositivo de entrada</label>
-              <small>Microfone usado para falar.</small>
-            </div>
-            <select id="voice-input-device" class="voice-select"></select>
+            <label class="settings-card-title" for="voice-input-device">Dispositivo de entrada</label>
+            <select id="voice-input-device" disabled></select>
             <div class="voice-permission-row" id="voice-permission-row" hidden>
               <span class="voice-permission-status" id="voice-permission-status" role="status"></span>
-              <button type="button" id="voice-permission-btn">Permitir microfone</button>
+              <button type="button" id="voice-permission-btn" data-mic-permission>Permitir microfone</button>
             </div>
+            <div class="voice-permission-row" id="voice-fullscreen-restore" hidden>
+              <span class="voice-permission-status">O navegador saiu da tela cheia ao exibir a permissão.</span>
+              <button type="button">Voltar à tela cheia</button>
+            </div>
+            <label class="voice-monitor">
+              <input class="game-checkbox" type="checkbox" id="voice-monitor" disabled>
+              <span>Ouvir meu microfone</span>
+              <small id="voice-monitor-status" role="status"></small>
+            </label>
+            <label class="voice-monitor">
+              <input class="game-checkbox" type="checkbox" id="voice-noise-suppression">
+              <span>Supressão de ruído</span>
+            </label>
           </div>
           <div class="settings-card voice-card-stack">
             <div class="voice-card-head">
@@ -78,29 +98,44 @@ import "./voice.js";
           </div>
           <div class="settings-card audio-channel voice-mic-channel" id="voice-mic-card">
             <label class="settings-card-title" for="voice-mic-volume">Volume do microfone</label>
-            <output for="voice-mic-volume" aria-hidden="true">100%</output>
-            <input type="range" id="voice-mic-volume" min="0" max="100" value="100">
+            <output for="voice-mic-volume" aria-hidden="true">50%</output>
+            <input type="range" id="voice-mic-volume" min="0" max="100" value="50">
             <div class="voice-mic-meter" aria-hidden="true"><i id="voice-mic-meter-fill"></i></div>
           </div>
-          <h3 class="voice-peers-heading">Outros jogadores</h3>
-          <div class="voice-peers-list" id="voice-peers-list"></div>
-          <p class="voice-peers-empty" id="voice-peers-empty">Nenhum outro jogador na sala no momento.</p>
+          <div id="voice-peers-slot"></div>
         </div>
-        <footer class="game-dialog-actions">
-          <button type="submit">Concluir</button>
-        </footer>
       </form>
-    </div>`;
+    </div>
+    <aside class="voice-peers-panel" id="voice-peers-panel" data-game-frame aria-label="Volume dos outros jogadores" hidden>
+      <div class="game-panel">
+        <header class="game-dialog-header"><h3>Outros jogadores</h3></header>
+        <div class="voice-peers-list" id="voice-peers-list"></div>
+        <p class="voice-peers-empty" id="voice-peers-empty">Nenhum outro jogador na sala no momento.</p>
+      </div>
+    </aside>`;
   document.body.append(dialog);
+  window.SCUI?.enhanceDialog(dialog);
 
   const tabBar = dialog.querySelector(".lobby-option-tabs");
   const audioPane = dialog.querySelector("#audio-settings-pane");
   const voicePane = dialog.querySelector("#voice-settings-pane");
+  const peersPanel = dialog.querySelector("#voice-peers-panel");
+  const peersSlot = dialog.querySelector("#voice-peers-slot");
   const tabEntries = [
     { button: dialog.querySelector("#tab-audio-settings"), pane: audioPane, onOpen: () => {} },
     { button: dialog.querySelector("#tab-voice-settings"), pane: voicePane, onOpen: () => { voice?.refreshDevices(); renderVoice(); } },
   ];
   let selectedTab = 0;
+
+  // A lista de jogadores fica à direita da janela quando há espaço; em telas estreitas volta para a aba.
+  const roomForSidePanel = window.matchMedia("(min-width: 65rem)");
+  function placePeers() {
+    const side = roomForSidePanel.matches;
+    peersPanel.classList.toggle("is-inline", !side);
+    (side ? dialog : peersSlot).append(peersPanel);
+    peersPanel.hidden = side && voicePane.hidden;
+  }
+  roomForSidePanel.addEventListener("change", placePeers);
 
   function chooseTab(index, focus = false) {
     selectedTab = Math.max(0, Math.min(tabEntries.length - 1, index));
@@ -108,9 +143,12 @@ import "./voice.js";
       const active = pos === selectedTab;
       button.setAttribute("aria-selected", String(active));
       button.tabIndex = active ? 0 : -1;
+      button.autofocus = active;
       pane.hidden = !active;
       if (active) onOpen?.();
     });
+    if (voicePane.hidden) voice?.setMicMonitor(monitorOwner, false);
+    placePeers();
     if (focus) tabEntries[selectedTab].button.focus();
   }
 
@@ -188,16 +226,23 @@ import "./voice.js";
 
   /* ---------- Aba Voz ---------- */
   const deviceSelect = voicePane.querySelector("#voice-input-device");
+  const deviceMenu = window.SCUISelect.enhance(deviceSelect);
+  const monitorOwner = Symbol("voice-options");
+  const monitorToggle = voicePane.querySelector("#voice-monitor");
+  const monitorStatus = voicePane.querySelector("#voice-monitor-status");
+  const stopMonitor = () => voice?.setMicMonitor(monitorOwner, false);
   const permRow = voicePane.querySelector("#voice-permission-row");
   const permStatus = voicePane.querySelector("#voice-permission-status");
   const permButton = voicePane.querySelector("#voice-permission-btn");
+  const restoreFullscreen = voicePane.querySelector("#voice-fullscreen-restore");
+  const noiseSuppression = voicePane.querySelector("#voice-noise-suppression");
   const modeButtons = [...voicePane.querySelectorAll("[data-voice-mode]")];
   const micCard = voicePane.querySelector("#voice-mic-card");
   const micRange = voicePane.querySelector("#voice-mic-volume");
   const micOut = micCard.querySelector("output");
   const micMeterFill = voicePane.querySelector("#voice-mic-meter-fill");
-  const peersList = voicePane.querySelector("#voice-peers-list");
-  const peersEmpty = voicePane.querySelector("#voice-peers-empty");
+  const peersList = dialog.querySelector("#voice-peers-list");
+  const peersEmpty = dialog.querySelector("#voice-peers-empty");
   const peerRows = new Map();
 
   function renderPeers(peers) {
@@ -215,9 +260,9 @@ import "./voice.js";
         el.className = "settings-card audio-channel voice-peer-card";
         const safeId = peer.id.replace(/[^a-zA-Z0-9_-]/g, "");
         el.innerHTML = `
-          <label class="settings-card-title" for="voice-peer-${safeId}"><strong class="voice-peer-name"></strong><span class="voice-peer-meta"></span></label>
-          <output for="voice-peer-${safeId}" aria-hidden="true">100%</output>
-          <input type="range" id="voice-peer-${safeId}" min="0" max="100" value="100">
+          <label class="settings-card-title" for="voice-peer-${safeId}"><strong class="voice-peer-name"></strong><span class="voice-peer-meta"></span><span class="voice-peer-state"></span></label>
+          <output for="voice-peer-${safeId}" aria-hidden="true">50%</output>
+          <input type="range" id="voice-peer-${safeId}" min="0" max="100" value="50">
           <label class="audio-channel-mute">
             <input type="checkbox">
             <span>Mudo</span>
@@ -230,6 +275,7 @@ import "./voice.js";
           el,
           name: el.querySelector(".voice-peer-name"),
           meta: el.querySelector(".voice-peer-meta"),
+          conn: el.querySelector(".voice-peer-state"),
           output: el.querySelector("output"),
           range,
           checkbox,
@@ -239,6 +285,8 @@ import "./voice.js";
       }
       row.name.textContent = peer.name;
       row.meta.textContent = characterNames[peer.character] ? `· ${characterNames[peer.character]}` : "";
+      row.conn.dataset.conn = peer.connection || "connecting";
+      row.conn.textContent = connectionText[peer.connection] || "";
       row.range.setAttribute("aria-label", `Volume de ${peer.name}`);
       row.checkbox.setAttribute("aria-label", `Silenciar ${peer.name}`);
       if (document.activeElement !== row.range) row.range.value = peer.volume;
@@ -251,33 +299,51 @@ import "./voice.js";
     }
   }
 
+  function fillDevices(state, granted) {
+    const sig = `${granted}|${state.devices.map(d => `${d.deviceId}:${d.label}`).join("|")}`;
+    if (deviceSelect.dataset.sig !== sig) {
+      deviceSelect.dataset.sig = sig;
+      const options = [];
+      const add = (value, text) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = text;
+        options.push(option);
+      };
+      // Sem permissão o navegador não informa os dispositivos: o menu fica apagado.
+      if (!granted) add("default", "Aguardando permissão do microfone");
+      else {
+        add("default", "Dispositivo padrão do sistema");
+        for (const dev of state.devices) {
+          if (dev.deviceId !== "default") add(dev.deviceId, dev.label);
+        }
+      }
+      deviceSelect.replaceChildren(...options);
+    }
+    deviceSelect.disabled = !granted;
+    deviceSelect.value = granted && state.devices.some(device => device.deviceId === state.deviceId) ? state.deviceId : "default";
+    window.SCUISelect.sync(deviceSelect);
+  }
+
   function renderVoice() {
     if (!voice) return;
     const state = voice.getState();
+    const granted = state.permission === "granted";
 
-    const sig = state.devices.map(d => `${d.deviceId}:${d.label}`).join("|");
-    if (deviceSelect.dataset.sig !== sig) {
-      deviceSelect.dataset.sig = sig;
-      deviceSelect.replaceChildren();
-      const def = document.createElement("option");
-      def.value = "default";
-      def.textContent = "Dispositivo padrão do sistema";
-      deviceSelect.append(def);
-      for (const dev of state.devices) {
-        if (dev.deviceId === "default") continue;
-        const opt = document.createElement("option");
-        opt.value = dev.deviceId;
-        opt.textContent = dev.label;
-        deviceSelect.append(opt);
-      }
-    }
-    deviceSelect.value = state.deviceId;
-
-    const showPerm = state.permission !== "granted";
-    permRow.hidden = !showPerm;
-    if (showPerm) {
-      permStatus.textContent = permissionText[state.permission] || "";
+    fillDevices(state, granted);
+    restoreFullscreen.hidden = !window.SCSession.canRestoreFullscreen();
+    noiseSuppression.checked = state.noiseSuppression;
+    noiseSuppression.disabled = !state.canSuppressNoise;
+    monitorToggle.disabled = !granted || !state.canMonitor;
+    monitorToggle.checked = state.monitorEnabled;
+    const monitorMessage = state.monitoring ? "Retorno local ativo" : state.monitorEnabled ? "Abrindo microfone…" : "";
+    if (monitorStatus.textContent !== monitorMessage) monitorStatus.textContent = monitorMessage;
+    permRow.hidden = granted;
+    if (granted) deviceMenu.trigger.removeAttribute("aria-describedby");
+    if (!granted) {
+      permStatus.textContent = permissionText[state.permission] || permissionText.prompt;
       permButton.hidden = state.permission === "unavailable";
+      deviceMenu.trigger.setAttribute("aria-describedby", permStatus.id);
     }
 
     for (const btn of modeButtons) {
@@ -295,7 +361,17 @@ import "./voice.js";
   }
 
   deviceSelect.addEventListener("change", () => voice?.setDevice(deviceSelect.value));
-  permButton.addEventListener("click", () => voice?.requestPermission(true));
+  permButton.addEventListener("click", async () => {
+    permButton.disabled = true;
+    try { await voice?.requestPermission(); } finally { permButton.disabled = false; }
+  });
+  restoreFullscreen.querySelector("button").addEventListener("click", () => window.SCSession.toggleFullscreen());
+  noiseSuppression.addEventListener("change", () => voice?.setNoiseSuppression(noiseSuppression.checked));
+  monitorToggle.addEventListener("change", () => voice?.setMicMonitor(monitorOwner, monitorToggle.checked));
+  dialog.addEventListener("close", stopMonitor);
+  window.addEventListener("pagehide", stopMonitor);
+  window.addEventListener("sc-frame-visibility", ({ detail }) => { if (!detail) stopMonitor(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopMonitor(); });
   for (const btn of modeButtons) {
     btn.addEventListener("click", () => voice?.setMode(btn.dataset.voiceMode));
   }
@@ -311,7 +387,9 @@ import "./voice.js";
   }
 
   window.addEventListener("sc-audio-state", renderAudio);
-  window.SCUIFrame.observe(dialog);
+  window.addEventListener("sc-fullscreen-change", () => {
+    if (dialog.open && !voicePane.hidden) renderVoice();
+  });
   chooseTab(0);
 
   for (const trigger of document.querySelectorAll("[data-audio-options]")) {

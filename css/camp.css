@@ -16,7 +16,7 @@ body::before {
 }
 button, select { font: inherit; color: inherit; }
 a { color: inherit; text-decoration: none; }
-button, select { cursor: pointer; }
+button, select { cursor: var(--cursor-pointer); }
 :focus-visible { outline: 2px solid #f2bd88; outline-offset: 4px; }
 
 .camp-stage { position: fixed; inset: 0; display: grid; place-items: center; overflow: hidden; }
@@ -83,7 +83,7 @@ button, select { cursor: pointer; }
 .camp-hotspot { outline: none; }
 .camp-hotspot path {
   pointer-events: all;
-  cursor: pointer;
+  cursor: var(--cursor-pointer);
   fill: transparent;
 }
 

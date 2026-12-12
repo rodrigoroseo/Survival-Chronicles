@@ -96,9 +96,8 @@
   border: 1px solid #a67d57;
   background: #271b1a;
   color: #ebd0af;
-  cursor: pointer;
+  cursor: var(--cursor-pointer);
 }
-.cutscene-overlay { z-index: 2; }
 .cutscene-pause { z-index: 3; }
 @keyframes map-embers {
   0% { transform: translate3d(0, 28px, 0); opacity: 0; }

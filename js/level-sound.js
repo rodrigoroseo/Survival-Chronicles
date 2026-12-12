@@ -69,7 +69,7 @@ function unlock() {
 
 function reconcile() {
   for (const { audio, channel, gain } of loops) {
-    audio.volume = gain * settings.gain(channel) * (indoors && channel === "effects" ? .28 : 1);
+    audio.volume = Math.min(1, gain * settings.gain(channel) * (indoors && channel === "effects" ? .28 : 1));
     if (suspended || !visibleFrame || document.hidden || !audio.volume) audio.pause();
     else if (audio.paused) audio.play().catch(() => {});
   }
@@ -83,7 +83,7 @@ export function setLevelIndoors(active) {
 }
 
 function reconcileBreathing() {
-  breath.audio.volume = breath.gain * breathLevel * settings.gain("effects");
+  breath.audio.volume = Math.min(1, breath.gain * breathLevel * settings.gain("effects"));
   if (suspended || !visibleFrame || document.hidden || breath.audio.volume < .002) breath.audio.pause();
   else if (breath.audio.paused) breath.audio.play().catch(() => {});
 }

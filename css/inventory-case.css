@@ -114,7 +114,7 @@
   border-radius: 2px;
   background: #0009;
   box-shadow: inset 1px 1px #d4ccb038;
-  cursor: grab;
+  cursor: var(--cursor-grip);
   touch-action: none;
   user-select: none;
 }
@@ -143,10 +143,11 @@
   z-index: 1;
   transform: translate(var(--drag-x, 0px), var(--drag-y, 0px));
   box-shadow: 0 4px 9px #030406bd;
-  cursor: grabbing;
+  cursor: var(--cursor-grip-closed);
   opacity: .82;
 }
 .inventory-item.is-dragging[data-valid="false"] {
+  cursor: var(--cursor-disabled);
   border-color: #bd786c;
 }
 .inventory-cell:focus-visible {

@@ -28,8 +28,8 @@ body::before {
 h1, h2, h3, h4, p, ul, figure { margin: 0; }
 ul { padding: 0; list-style: none; }
 button, input { font: inherit; color: inherit; }
-button { background: #140e0f; border: 1px solid #57463f; cursor: pointer; }
-button:disabled { cursor: default; }
+button { background: #140e0f; border: 1px solid #57463f; cursor: var(--cursor-pointer); }
+button:disabled { cursor: var(--cursor-disabled); }
 a { color: inherit; text-decoration: none; }
 button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid #ecab89; outline-offset: 3px; }
 

@@ -1,6 +1,6 @@
 import { lowPower } from "./render-budget.js";
 
-export const mapOpeningDuration = 8.6;
+export { openingMapSeconds as mapOpeningDuration } from "../shared/cinematic.js";
 export const mapClosingDuration = 8.4;
 
 const portraitFocus = { dante: [127, 229], elisa: [219, 425], marcos: [600, 405], julia: [618, 165] };

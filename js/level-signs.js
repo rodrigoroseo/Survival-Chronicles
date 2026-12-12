@@ -1,5 +1,6 @@
 import leftMouseIcon from "../assets/icons/mouse-left.svg";
 import rightMouseIcon from "../assets/icons/mouse-right.svg";
+export const signImageSources = [leftMouseIcon, rightMouseIcon];
 
 const entranceSigns = [
   {

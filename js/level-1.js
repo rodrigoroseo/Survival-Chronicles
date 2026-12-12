@@ -10,7 +10,7 @@ import { createLevelLighting } from "./level-lighting.js";
 import { createLevelSky } from "./level-sky.js";
 import { createLevelWeather } from "./level-weather.js";
 import { createLevelWind } from "./level-wind.js";
-import { characters, createLevelPlayer, grenadeThrow, knifeAction, reloadAction } from "./level-player-art.js";
+import { characters, createLevelPlayer, grenadeThrow, knifeAction, playerImageSources, reloadAction } from "./level-player-art.js";
 import { createLevelCombatFX } from "./level-combat-fx.js";
 import { playLevelSound, setLevelIndoors, updateLevelBreathing } from "./level-sound.js";
 import { aimDrawTime, aimSpread, followBody, followHeading, headingDifference, shotDirection, shotTravel, soften, worldAimHeading } from "./level-aim.js";
@@ -19,7 +19,7 @@ import { createLevelVision, sampleExposure, visionCone } from "./level-vision.js
 import { createLevelHud } from "./level-hud.js";
 import { assignWeaponShortcut, consumeItem, createSurvivalState, cycleConsumable, equipShortcut,
   equippedConsumable, reloadWeapon, updateStamina } from "./level-survival.js";
-import { createLevelSigns, drawLevelSigns } from "./level-signs.js";
+import { createLevelSigns, drawLevelSigns, signImageSources } from "./level-signs.js";
 import { createInventoryCase } from "./inventory-case.js";
 import { createLevelGrenades, drawGrenadePreview, planGrenade } from "./level-grenades.js";
 import { bindLevelCaseDrag } from "./level-case.js";
@@ -29,6 +29,7 @@ import { createLevelNet, openLevelSession } from "./level-net.js";
 import { createRemoteCrew } from "./level-remote.js";
 import { createLevelRadio } from "./level-radio.js";
 import { canvasDensity, lowPower } from "./render-budget.js";
+import { createLevelGame, createTravelBody } from "./level-game.js";
 
 const canvas = document.getElementById("level-scene");
 const status = document.getElementById("level-status");
@@ -40,12 +41,10 @@ const voice = window.SCVoice;
 const radioHud = createLevelRadio(document.getElementById("level-radio"), voice);
 const inventoryCase = document.getElementById("level-inventory");
 const caseDrag = bindLevelCaseDrag(inventoryCase);
-const dialogButtons = new Map([...document.querySelectorAll(".level-actions [data-game-shortcut]")]
-  .map(button => [`Key${button.dataset.gameShortcut}`, button]));
+const dialogButtons = document.querySelectorAll(".level-actions [data-game-shortcut]");
 const dialogs = [...document.querySelectorAll("dialog.game-dialog")];
 const hasOpenDialog = () => dialogs.some(dialog => dialog.open);
 const completeTraversal = createLevelMission(document.getElementById("level"), () => net.world("mission.traversal"));
-const context = canvas.getContext("2d", { alpha: false });
 const world = { width: 0, groundY: 912, ambientLight: .44, actors: [] };
 const params = new URLSearchParams(location.search);
 const session = openLevelSession();
@@ -91,16 +90,25 @@ const net = createLevelNet(session, {
   member: (info, announce) => {
     crew?.add(info);
     if (announce && info.name) toast(`${info.name} entrou na fase.`);
+    requestFrame();
   },
   leave: id => {
     const name = crew?.remove(id);
     if (name) toast(`${name} saiu da fase.`);
+    requestFrame();
   },
-  state: (id, state, delay) => crew?.state(id, state, delay),
-  event: (id, event, delay) => crew?.event(id, event, delay),
+  state: (id, state, delay) => {
+    crew?.state(id, state, delay);
+    requestFrame();
+  },
+  event: (id, event, delay) => {
+    crew?.event(id, event, delay);
+    requestFrame();
+  },
   world: key => {
     if (key === "door.front.unlocked") artwork?.door.setUnlocked();
     if (key === "mission.traversal") completeTraversal(true);
+    requestFrame();
   },
 });
 const inventory = createInventoryCase(inventoryCase, {
@@ -209,22 +217,17 @@ const villageTrees = [
 ];
 
 let artwork;
+let levelScene;
+let travel;
 let sceneWidth;
 let sceneHeight;
 let pixelScale;
-let frameId = null;
+let frameRequested = false;
+let pendingPaint;
 let previousFrame;
-let cameraX = 0;
 let exposure;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-
-async function loadImage(src) {
-  const image = new Image();
-  image.src = src;
-  await image.decode();
-  return image;
-}
 
 function findSpriteBase(paint, width, height) {
   const pixels = paint.getImageData(0, 0, width, height).data;
@@ -288,7 +291,7 @@ function backgroundPanel(image, viewWidth, cameraX, { factor, focus, anchor, y, 
   return { y, width, height, offset, scale };
 }
 
-function drawBackground(image, frame, { y, width, height, offset }, { alternate, animation } = {}) {
+function drawBackground(context, image, frame, { y, width, height, offset }, { alternate, animation } = {}) {
   // Alternate the reflected panels so their edges meet as the camera travels.
   for (let panel = Math.floor(offset / width); panel * width < offset + frame.width; panel++) {
     const x = panel * width - offset;
@@ -308,7 +311,7 @@ function drawBackground(image, frame, { y, width, height, offset }, { alternate,
   }
 }
 
-function drawTransitionTrees(frame, maxCameraX, bleed) {
+function drawTransitionTrees(context, frame, maxCameraX, bleed) {
   const { image, base, animation } = artwork.sprites.tree;
   const scale = (sceneHeight + bleed * 2) / base;
   const width = image.width * scale;
@@ -334,19 +337,21 @@ function cameraTarget() {
 }
 
 function followCamera() {
+  const camera = levelScene.cameras.main;
   const groundTop = sceneHeight * groundScreenY;
   return {
-    x: cameraX,
-    y: world.groundY - groundTop,
+    x: camera.scrollX,
+    y: camera.scrollY,
     maxX: cameraLimit(),
     groundTop,
   };
 }
 
 function pointerInWorld(bounds = canvas.getBoundingClientRect()) {
+  const camera = levelScene.cameras.main;
   return {
-    x: (pointer.x - bounds.left) * sceneWidth / bounds.width + cameraX,
-    y: (pointer.y - bounds.top) * sceneHeight / bounds.height + world.groundY - sceneHeight * groundScreenY,
+    x: (pointer.x - bounds.left) * sceneWidth / bounds.width + camera.scrollX,
+    y: (pointer.y - bounds.top) * sceneHeight / bounds.height + camera.scrollY,
   };
 }
 
@@ -404,15 +409,15 @@ function drawReticle(time) {
   const distance = Math.min(shotTravel(muzzle.y, heading, world.groundY), Math.max(16, Math.hypot(target.x - muzzle.x, target.y - muzzle.y)));
   const aimX = muzzle.x + Math.cos(heading) * distance;
   const aimY = muzzle.y + Math.sin(heading) * distance;
-  const px = bounds.left + (aimX - cameraX) * bounds.width / sceneWidth;
-  const py = bounds.top + (aimY - (world.groundY - sceneHeight * groundScreenY)) * bounds.height / sceneHeight;
+  const camera = levelScene.cameras.main;
+  const px = bounds.left + (aimX - camera.scrollX) * bounds.width / sceneWidth;
+  const py = bounds.top + (aimY - camera.scrollY) * bounds.height / sceneHeight;
   const difference = Math.hypot(px - pointer.x, py - pointer.y);
   weaponMarker.style.opacity = String(clamp(.5 + difference / 67, .5, .91));
   weaponMarker.style.transform = `translate(${px}px, ${py}px)`;
 }
 
-function draw(time, delta) {
-  if (!artwork || !pixelScale) return;
+function draw(context, time, delta) {
   const { far, near, nearAnimation, sky, weather, lighting, playerArt } = artwork;
   const { x: cameraX, y: cameraY, maxX: maxCameraX, groundTop } = followCamera();
   const distantTop = -cameraY * depth.far;
@@ -454,9 +459,9 @@ function draw(time, delta) {
   vision.prepare(frame, cone, player.x - cameraX, groundTop - 57, world.actors.length > 0);
   const farPanel = backgroundPanel(far, sceneWidth, cameraX, { factor: depth.far, focus: .83, anchor: .74,
     y: distantTop, height: sceneHeight - distantTop });
-  drawBackground(far, frame, farPanel, { alternate: sky.reflection });
+  drawBackground(context, far, frame, farPanel, { alternate: sky.reflection });
   sky.clouds(context, frame);
-  drawBackground(near, frame, nearPanel, { animation: nearAnimation });
+  drawBackground(context, near, frame, nearPanel, { animation: nearAnimation });
   lighting.glow(context, frame, lights, "near");
   weather.behind(context, frame);
 
@@ -505,7 +510,7 @@ function draw(time, delta) {
       wind.draw(context, animation, 0, left, top, width, image.height * scale, time, frame.reduceMotion);
     }
   }
-  drawTransitionTrees(frame, maxCameraX, bleed);
+  drawTransitionTrees(context, frame, maxCameraX, bleed);
   lighting.glow(context, frame, lights, "foreground");
   weather.foreground(context, frame);
   sky.vignette(context, frame);
@@ -522,14 +527,17 @@ function resize() {
   const scale = Math.max(height / 724, width / 2400);
   const firstLayout = sceneWidth === undefined;
   if (firstLayout) player.x = Math.max(60, Math.min(670, width / scale * .46) - (session?.slot ?? 0) * 58);
-  canvas.width = Math.round(width * dpi);
-  canvas.height = Math.round(height * dpi);
+  const renderWidth = Math.round(width * dpi);
+  const renderHeight = Math.round(height * dpi);
+  if (canvas.width !== renderWidth || canvas.height !== renderHeight) levelScene.scale.resize(renderWidth, renderHeight);
   sceneWidth = width / scale;
   sceneHeight = height / scale;
   pixelScale = scale * dpi;
-  cameraX = firstLayout ? cameraTarget() : clamp(cameraX, 0, cameraLimit());
+  const camera = levelScene.cameras.main;
+  camera.setZoom(pixelScale);
+  camera.setScroll(firstLayout ? cameraTarget() : clamp(camera.scrollX, 0, cameraLimit()),
+    world.groundY - sceneHeight * groundScreenY);
   syncVoiceState();
-  draw(net.seconds(performance.now()), 0);
   requestFrame();
 }
 
@@ -556,21 +564,19 @@ function movePlayer(elapsed, facingChanged, attackPressed = false) {
   } else {
     updateTravel(player, direction, pace, facingChanged, elapsed);
   }
-  const proposedX = player.x + player.speed * elapsed;
   const { door } = artwork;
-  const x = door.inside ? clamp(proposedX, door.x - 235, door.x + 235)
-    : clamp(proposedX, playerRadius, world.width - playerRadius);
+  const { x, blocked } = travel(player, elapsed, door.inside);
   const distance = Math.abs(x - player.x);
   const stepSide = Math.sign(player.speed);
   player.x = x;
   if (!door.inside && x >= world.width - playerRadius - 24) completeTraversal();
-  if (x !== proposedX) {
+  if (blocked) {
     player.speed = 0;
     player.turn = null;
   }
   setAiming(aimHeld && !handsOccupied && canAct(player));
   updateStamina(player.survival, player.running && player.grounded && distance > 0 && !player.turn, elapsed);
-  player.direction = distance > .001 ? stepSide : x === proposedX ? direction : 0;
+  player.direction = distance > .001 ? stepSide : blocked ? 0 : direction;
   if (elapsed > 0) {
     const referencePace = player.crouched ? movementPace.crouch : movementPace.aim;
     const penalty = clamp(distance / (elapsed * referencePace), 0, 1) * (player.crouched ? .4 : 1);
@@ -622,7 +628,7 @@ function syncVoiceState() {
   if (!voice || !artwork) return;
   voice.setLevelState({
     active: frameVisible && !document.hidden && net.online,
-    cameraX,
+    cameraX: levelScene.cameras.main.scrollX,
     sceneWidth: sceneWidth || 1280,
     listenerX: player.x,
     indoors: Boolean(artwork.door.inside),
@@ -630,18 +636,16 @@ function syncVoiceState() {
   });
 }
 
-function animate(now) {
-  frameId = null;
-  if (previousFrame !== undefined && now - previousFrame < (lowPower ? 30 : 15)) {
-    requestFrame();
-    return;
-  }
+function updateFrame(now) {
+  if (!frameRequested || !artwork || !pixelScale || !frameVisible || document.hidden) return;
+  frameRequested = false;
   const elapsed = previousFrame === undefined ? 0 : Math.min((now - previousFrame) / 1000, .05);
   advanceItemHolds(now);
   movePlayer(elapsed, steerTowardPointer());
   const target = cameraTarget();
-  const movingCamera = Math.abs(target - cameraX) > .12;
-  cameraX = movingCamera && !motionPreference.matches ? soften(cameraX, target, 5.6, elapsed) : target;
+  const camera = levelScene.cameras.main;
+  const movingCamera = Math.abs(target - camera.scrollX) > .12;
+  camera.scrollX = movingCamera && !motionPreference.matches ? soften(camera.scrollX, target, 5.6, elapsed) : target;
   const seconds = net.seconds(now);
   crew?.update(elapsed, seconds);
   syncVoiceState();
@@ -650,7 +654,7 @@ function animate(now) {
     ? Math.abs(player.speed) / movementPace.run : 0;
   const breathing = updateLevelBreathing(player.character, effort, elapsed);
   hud.update(player.survival, player.attack?.kind === "reload");
-  draw(seconds, elapsed);
+  pendingPaint = { seconds, elapsed };
   if (!motionPreference.matches || held.size || player.speed || player.turn || player.attack || !canAct(player)
     || player.aimSlowdown || player.crouchSlowdown || player.survival.stamina < 100
     || combat.active || grenades.active || itemHolds.size || player.aiming || looking || breathing || artwork.door.active
@@ -663,7 +667,14 @@ function animate(now) {
 }
 
 function requestFrame() {
-  if (frameId === null && pixelScale && frameVisible && !document.hidden) frameId = requestAnimationFrame(animate);
+  frameRequested = true;
+}
+
+function paintFrame(context) {
+  if (!pendingPaint) return;
+  const { seconds, elapsed } = pendingPaint;
+  pendingPaint = null;
+  draw(context, seconds, elapsed);
 }
 
 function setAiming(active) {
@@ -849,7 +860,7 @@ function bindControls() {
   }
   setCharacter();
 
-  for (const button of dialogButtons.values()) {
+  for (const button of dialogButtons) {
     button.addEventListener("click", () => {
       resetInput();
       const panel = document.getElementById(button.getAttribute("aria-controls"));
@@ -865,17 +876,11 @@ function bindControls() {
   window.addEventListener("keydown", (event) => {
     const { code } = event;
     if (hasOpenDialog() || event.isComposing || event.metaKey || event.altKey) return;
-    const dialogButton = dialogButtons.get(code);
-    if (dialogButton) {
-      event.preventDefault();
-      if (!event.repeat) dialogButton.click();
-      return;
-    }
-    if (door.active && (code === "Space" || code === "Escape")) {
+    if (door.active && (code === "Space" || code === "Escape" || code === "KeyE")) {
       event.preventDefault();
       if (!event.repeat) {
-        if (code === "Escape") door.close();
-        else door.strike();
+        if (code === "Space") door.strike();
+        else door.close();
       }
       requestFrame();
       return;
@@ -996,8 +1001,7 @@ function bindControls() {
     if (document.hidden) {
       resetInput();
       syncVoiceState();
-      if (frameId !== null) cancelAnimationFrame(frameId);
-      frameId = null;
+      pendingPaint = null;
       previousFrame = undefined;
     } else {
       syncVoiceState();
@@ -1010,26 +1014,28 @@ function bindControls() {
     if (!detail) {
       net.end();
       voice?.setLevelState({ active: false });
+      pendingPaint = null;
+      levelScene.game.pause();
     }
     if (detail) {
+      levelScene.game.resume();
       resize();
       requestFrame();
       if (artwork) {
         net.begin();
         syncVoiceState();
       }
-    } else if (frameId !== null) {
-      cancelAnimationFrame(frameId);
-      frameId = null;
     }
   });
 }
 
-async function start() {
+const scenerySources = [farArt, nearArt, foregroundArt, dividerArt, ...gameplayParts.map(({ src }) => src)];
+
+async function start(scene, loadImage) {
   const [playerArt, signs, far, near, atlas, dividerAtlas, ...images] = await Promise.all([
     createLevelPlayer(loadImage),
     createLevelSigns(gameplayParts[0], loadImage),
-    ...[farArt, nearArt, foregroundArt, dividerArt, ...gameplayParts.map(({ src }) => src)].map(loadImage),
+    ...scenerySources.map(loadImage),
   ]);
   const yieldForPage = () => new Promise(resolve => setTimeout(resolve, 0));
   const sprites = Object.fromEntries(Object.entries(frames).map(([name, bounds]) => [name, cutSprite(atlas, bounds)]));
@@ -1092,26 +1098,52 @@ async function start() {
   artwork = { far: farNight, near: nearNight, nearAnimation: wind.create(nearNight, "near"), sprites,
     gameplay: gameplay.toReversed(), dividers, lighting, weather: createLevelWeather(), sky: createLevelSky(farNight), playerArt,
     door, signs };
-  new ResizeObserver(resize).observe(canvas);
+  levelScene = scene;
+  travel = createTravelBody(scene, world, playerRadius, door);
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
   resize();
   status.hidden = true;
   canvas.classList.add("level-scene-ready");
   bindControls();
   crew = createRemoteCrew({ playerArt, combat, grenades, groundY: world.groundY,
     listener: () => ({ x: player.x, inside: door.inside }) });
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", ({ persisted }) => {
     net.end();
     voice?.setLevelState({ active: false });
-    radioHud.destroy();
+    if (persisted) scene.game.pause();
+    else {
+      observer.disconnect();
+      radioHud.destroy();
+      scene.game.destroy(false);
+    }
+  });
+  window.addEventListener("pageshow", ({ persisted }) => {
+    if (!persisted || !frameVisible) return;
+    scene.game.resume();
+    previousFrame = undefined;
+    resize();
+    net.begin();
+    syncVoiceState();
   });
   window.SCSession.stageReady("level");
   if (frameVisible) {
     net.begin();
     syncVoiceState();
-  }
+  } else scene.game.pause();
 }
 
-start().catch(() => {
+function reportLevelError(error) {
+  console.error(error);
   status.textContent = "Não foi possível carregar o cenário.";
   window.SCSession.stageReady("level", false);
+}
+
+createLevelGame({
+  canvas,
+  sources: [...scenerySources, ...playerImageSources, ...signImageSources],
+  prepare: start,
+  update: updateFrame,
+  paint: paintFrame,
+  onError: reportLevelError,
 });

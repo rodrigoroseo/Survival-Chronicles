@@ -2,13 +2,14 @@ import "./cutscene-scenes.js";
 import "./audio-settings.js";
 import { loadScene } from "./preload.js";
 import { createCinematicMap, mapOpeningDuration, mapClosingDuration } from "./cutscene-map.js";
+import { perspectiveSeconds, skipMajority } from "../shared/cinematic.js";
 import alarmSource from "../src/cutscene/alarm-danger.mp3";
 import staticSource from "../src/cutscene/tv-static-noise.mp3";
 
 const params = new URLSearchParams(location.search);
 const character = params.get("character") ?? "dante";
-const roundId = params.get("round");
 const embedded = window.parent !== window && params.has("embedded");
+const roundId = embedded ? params.get("round") : null;
 const record = Object.hasOwn(window.SCCutscene, character) ? window.SCCutscene[character] : null;
 const intro = window.SCCutsceneIntro;
 const settings = window.SCAudioSettings;
@@ -24,8 +25,12 @@ const status = get("cutscene-status");
 const playButton = get("cutscene-play");
 const pauseButton = get("cutscene-pause");
 const soundButton = get("cutscene-sound");
+const votePanel = get("cutscene-vote");
+const voteCheck = get("cutscene-vote-check");
+const voteCount = get("cutscene-vote-count");
+const voteDetail = get("cutscene-vote-detail");
 const map = record && createCinematicMap(character, record.name);
-const timeline = [mapOpeningDuration, intro.duration, 3.7, record?.duration ?? 0, mapClosingDuration];
+const timeline = [mapOpeningDuration, intro.duration, perspectiveSeconds, record?.duration ?? 0, mapClosingDuration];
 const sceneTracks = [[video, voice, music, effects], [video, voice, music, effects].map(element => {
   const copy = element.cloneNode(false);
   copy.removeAttribute("id");
@@ -41,7 +46,8 @@ const nodes = [...sceneTracks.flat(), perspectiveSound, alarm, television, mapSw
 const trying = new WeakSet();
 const blocked = new Set();
 let mediaReady = false;
-let state;
+let state = roundId ? null : { connected: true, total: 1, vote: { count: 0, ready: 0, mine: false, passed: false } };
+let localPhase;
 let startedAt = null;
 let pausedAt = null;
 let stage = -1;
@@ -51,9 +57,11 @@ let requestLevelSent = false;
 let finished = false;
 let retryPhase = false;
 let preparing = false;
+let skipping = false;
 
 function showOverlay(text, action) {
   overlay.hidden = false;
+  overlay.toggleAttribute("data-loading", !action && (preparing || startedAt !== null));
   if (status.textContent !== text) status.textContent = text;
   playButton.hidden = !action;
   if (action && playButton.textContent !== action) playButton.textContent = action;
@@ -142,15 +150,22 @@ function playAt(element, at, volume) {
     if (!element.paused) element.pause();
     return;
   }
-  if (volume !== undefined) element.volume = Math.min(1, volume);
+  if (volume !== undefined) {
+    element.volume = Math.min(1, volume);
+    element.muted = volume === 0;
+  }
   if (!element.seeking && (element.paused || Math.abs(at - element.currentTime) > .42)
     && Math.abs(element.currentTime - at) > .07) element.currentTime = at;
-  if (!element.paused || trying.has(element) || blocked.has(element)) return;
+  if (!element.paused || trying.has(element)) return;
+  if (blocked.has(element)) {
+    if (!skipping && volume > 0) soundButton.hidden = false;
+    return;
+  }
   trying.add(element);
   element.play().catch(error => {
     if (error.name === "NotAllowedError") {
       blocked.add(element);
-      if (!(element instanceof HTMLVideoElement)) soundButton.hidden = false;
+      if (!skipping && volume > 0) soundButton.hidden = false;
     }
   }).finally(() => trying.delete(element));
 }
@@ -192,20 +207,83 @@ function changeStage(next, time) {
   if (next === 1 || next === 3) activeMedia = sceneTracks[next === 1 ? 0 : 1];
 }
 
-function warmPhase() {
-  if (!requestLevelSent) {
+function warmPhase(retry = false) {
+  if (requestLevelSent && !retry) return;
+  if (roundId) {
     requestLevelSent = true;
-    window.SCSession.preloadLevel();
+    window.SCSession.preloadLevel(retry);
+    return;
+  }
+  if (!state.vote.passed) return;
+  requestLevelSent = true;
+  localPhase?.remove();
+  const view = localPhase = document.createElement("iframe");
+  view.className = "cutscene-preload";
+  view.setAttribute("aria-hidden", "true");
+  view.inert = true;
+  view.src = `level-1.html?embedded=1&preload=1&character=${encodeURIComponent(character)}`;
+  document.querySelector(".cutscene").append(view);
+  setTimeout(() => {
+    if (view !== localPhase || state.levelReady != null) return;
+    state.levelReady = false;
+    tick();
+  }, 45_000);
+}
+
+function updateVote(next) {
+  const vote = state?.vote;
+  votePanel.hidden = Boolean(vote?.passed) || next < 1 || next > 3;
+  if (votePanel.hidden) return;
+  voteCheck.disabled = !vote || !state.connected || Boolean(state.votePending);
+  if (!state?.votePending) voteCheck.checked = Boolean(vote?.mine);
+  const count = vote ? `${vote.count}/${state.total}` : "";
+  if (voteCount.textContent !== count) voteCount.textContent = count;
+  const required = vote?.required ?? skipMajority(state?.total ?? 1);
+  const detail = !vote ? "Votação indisponível nesta versão da sala."
+    : !state.connected ? "Reconectando à sala…" : required === 1 ? "1 voto para pular" : `${required} votos para pular`;
+  if (voteDetail.textContent !== detail) voteDetail.textContent = detail;
+}
+
+function finish() {
+  if (finished) return;
+  finished = true;
+  clearInterval(ticker);
+  window.SCSession.enterLevelOne(character);
+}
+
+function skipCutscenes() {
+  if (!skipping) {
+    skipping = true;
+    votePanel.hidden = true;
+    soundButton.hidden = true;
+    nodes.forEach(element => element.pause());
+    warmPhase();
+  }
+  if (state.levelReady === true && Number.isFinite(state.phaseStartsAt) && Date.now() >= state.phaseStartsAt) {
+    finish();
+    return;
+  }
+  const { ready } = state.vote;
+  if (state.levelReady === false) {
+    retryPhase = true;
+    showOverlay("Pulando cutscenes. A fase não pôde ser carregada.", "Tentar carregar a fase");
+  } else {
+    showOverlay(`Pulando cutscenes… ${ready}/${state.total} prontos`);
   }
 }
 
 function tick() {
-  if (startedAt === null || pausedAt !== null) return;
+  if (finished || startedAt === null || pausedAt !== null) return;
+  if (state?.vote?.passed) {
+    skipCutscenes();
+    return;
+  }
   let time = (performance.now() - startedAt) / 1000;
   if (time < 0) return;
-  if (time >= mapOpeningDuration) warmPhase();
+  warmPhase();
   let next = 0;
   while (next < timeline.length && time >= timeline[next]) time -= timeline[next++];
+  updateVote(next);
   if (next === timeline.length) {
     nodes.forEach(element => element.pause());
     if (embedded && roundId && state?.levelReady !== true) {
@@ -215,11 +293,7 @@ function tick() {
       } else showOverlay("Preparando a entrada na vila…");
       return;
     }
-    if (!finished) {
-      finished = true;
-      clearInterval(ticker);
-      window.SCSession.enterLevelOne(character);
-    }
+    finish();
     return;
   }
   if (next !== stage) changeStage(next, time);
@@ -234,18 +308,24 @@ function tick() {
     else mapCue(mapSweep, time, 5.1, 8.4, .29);
   } else {
     const [picture, narration, score, sound] = activeMedia;
-    const musicGain = settings.gain("music");
-    const effectGain = settings.gain("effects");
+    const gain = .85 * settings.gain("cutscene");
     const fade = Math.max(0, Math.min(1, time / .65, (timeline[stage] - time) / 2.4));
-    narration.muted = musicGain === 0 && effectGain === 0;
     playAt(picture, time);
-    playAt(narration, time, .95);
-    playAt(score, time, .16 * musicGain * fade);
-    playAt(sound, time, .50 * effectGain);
+    playAt(narration, time, .95 * gain);
+    playAt(score, time, .16 * gain * fade);
+    playAt(sound, time, .50 * gain);
   }
 }
 
 window.addEventListener("message", event => {
+  if (!roundId && localPhase && event.source === localPhase.contentWindow
+    && event.data?.survivalChronicles === "stage-ready" && event.data.value?.kind === "level") {
+    state.levelReady = event.data.value.success === true;
+    state.vote.ready = Number(state.levelReady);
+    state.phaseStartsAt = state.levelReady ? Date.now() + 950 : null;
+    tick();
+    return;
+  }
   if (!embedded || event.source !== window.parent || event.data?.survivalChronicles !== "cinematic-state") return;
   const value = event.data.value;
   if (value.id !== roundId) return;
@@ -259,6 +339,16 @@ for (const target of [window, document]) {
   target.addEventListener("focus", tick);
 }
 window.addEventListener("sc-audio-state", tick);
+voteCheck.addEventListener("change", () => {
+  if (!roundId) {
+    if (!voteCheck.checked || stage < 1 || stage > 3) return;
+    state.vote = { ...state.vote, mine: true, count: 1, passed: true };
+    tick();
+    return;
+  }
+  voteCheck.disabled = true;
+  window.SCSession.voteCinematic(roundId, voteCheck.checked);
+});
 pauseButton.addEventListener("click", () => {
   if (roundId || startedAt === null) return;
   pausedAt = performance.now() - startedAt;
@@ -271,7 +361,7 @@ playButton.addEventListener("click", () => {
     retryPhase = false;
     state.levelReady = null;
     showOverlay("Preparando a entrada na vila…");
-    window.SCSession.preloadLevel(true);
+    warmPhase(true);
     return;
   }
   if (pausedAt !== null) {

@@ -57,7 +57,7 @@ import "./audio-settings.js";
 
   function syncRain() {
     if (!rain) return;
-    rain.volume = rainGain * effectGain;
+    rain.volume = Math.min(1, rainGain * effectGain);
     if (!available()) rain.pause();
     else if (rain.paused) rain.play().catch(() => {});
   }
@@ -88,7 +88,7 @@ import "./audio-settings.js";
         silence(audio);
         return;
       }
-      audio.volume = (preview ? previewGain : idleGain) * effectGain * Math.min(1, remainder);
+      audio.volume = Math.min(1, (preview ? previewGain : idleGain) * effectGain * Math.min(1, remainder));
       fading.set(audio, window.requestAnimationFrame(fade));
     }
     fading.set(audio, window.requestAnimationFrame(fade));
@@ -128,7 +128,7 @@ import "./audio-settings.js";
     cancelFade(audio);
     lastTake.set(id, take);
     audio.currentTime = 0;
-    audio.volume = (preview ? previewGain : idleGain) * effectGain;
+    audio.volume = Math.min(1, (preview ? previewGain : idleGain) * effectGain);
     const playback = { id, audio, preview };
     current = playback;
     audio.onended = () => {
@@ -199,7 +199,7 @@ import "./audio-settings.js";
     effectGain = next;
     if (wasAudible && next > 0) {
       syncRain();
-      if (current) current.audio.volume = (current.preview ? previewGain : idleGain) * effectGain;
+      if (current) current.audio.volume = Math.min(1, (current.preview ? previewGain : idleGain) * effectGain);
     } else {
       if (next > 0) blocked = false;
       reconcile();

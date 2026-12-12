@@ -1,4 +1,7 @@
 const STORAGE_KEY = "sc_voice_settings";
+const SETTINGS_VERSION = 2;
+const NORMAL_VOLUME = 50;
+const MIC_REFERENCE_GAIN = 2.8;
 const ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
@@ -11,8 +14,10 @@ const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 function sanitizeSettings(raw) {
   const mode = VALID_MODES.has(raw?.mode) ? raw.mode : "always";
   const deviceId = typeof raw?.deviceId === "string" && raw.deviceId ? raw.deviceId : "default";
-  const micVolume = Number.isFinite(raw?.micVolume) ? clamp(Math.round(raw.micVolume), 0, 100) : 100;
-  return { mode, deviceId, micVolume };
+  const micVolume = Number.isFinite(raw?.micVolume)
+    ? clamp(Math.round(raw.micVolume / (raw.version === SETTINGS_VERSION ? 1 : 2)), 0, 100)
+    : NORMAL_VOLUME;
+  return { mode, deviceId, micVolume, noiseSuppression: raw?.noiseSuppression === true };
 }
 
 function readSettings() {
@@ -67,13 +72,21 @@ function createVoiceEngine() {
   let micLevel = 0;
   let micActive = false;
   let micStream = null;
+  let rawTrack = null;
   let micCtx = null;
   let micSource = null;
+  let micHighPass = null;
   let micGain = null;
+  let transmitGain = null;
+  let monitorGain = null;
+  let monitorRequest = null;
+  let monitoring = false;
   let micAnalyser = null;
   let micDest = null;
   let outgoingTrack = null;
+  let outgoingStream = null;
   let capturePromise = null;
+  let captureSequence = 0;
   let captureDeviceAttempt = null;
   let meterTimer = null;
 
@@ -83,12 +96,14 @@ function createVoiceEngine() {
   let radioCurve = null;
   let radioNoise = null;
   let radioNoiseGain = null;
+  let sinkContainer = null;
 
   const pttCodes = new Set();
   const peers = new Map();
   const peerPrefs = new Map();
   const remoteTx = new Map();
   const activeRadios = new Map();
+  const pendingSignals = new Map();
   let lastTx = { speaking: false, radio: false };
   let levelState = { active: false, cameraX: 0, sceneWidth: 1280, listenerX: 0, indoors: false, remotes: [] };
 
@@ -97,14 +112,14 @@ function createVoiceEngine() {
 
   function saveSettings(next) {
     settings = next;
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch {}
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...settings, version: SETTINGS_VERSION })); } catch {}
     emitState();
   }
 
   function getPeerPref(id) {
     let pref = peerPrefs.get(id);
     if (!pref) {
-      pref = { volume: 100, muted: false };
+      pref = { volume: NORMAL_VOLUME, muted: false };
       peerPrefs.set(id, pref);
     }
     return pref;
@@ -120,6 +135,7 @@ function createVoiceEngine() {
       ...getPeerPref(p.id),
       speaking: Boolean(remoteTx.get(p.id)?.speaking),
       radio: activeRadios.has(p.id),
+      connection: peers.get(p.id)?.status?.() || (p.online ? "connecting" : "offline"),
     }));
     return {
       ...settings,
@@ -128,8 +144,23 @@ function createVoiceEngine() {
       pttHeld: pttCodes.size > 0,
       micActive,
       micLevel,
+      monitorEnabled: Boolean(monitorRequest),
+      monitoring,
+      canMonitor: Boolean(AudioContextType),
+      canSuppressNoise: Boolean(navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression),
       peers: others,
     };
+  }
+
+  function ensureSinkContainer() {
+    if (!sinkContainer && document.body) {
+      sinkContainer = document.createElement("div");
+      sinkContainer.id = "sc-voice-sinks";
+      sinkContainer.hidden = true;
+      sinkContainer.setAttribute("aria-hidden", "true");
+      document.body.append(sinkContainer);
+    }
+    return sinkContainer;
   }
 
   function ensurePlayContext() {
@@ -167,6 +198,8 @@ function createVoiceEngine() {
       noiseFilter.connect(radioNoiseGain);
       radioNoiseGain.connect(playCtx.destination);
       radioNoise.start();
+
+      playCtx.addEventListener("statechange", () => updateRouting());
     }
     if (playCtx?.state === "suspended") playCtx.resume().catch(() => {});
     return playCtx;
@@ -184,7 +217,7 @@ function createVoiceEngine() {
       const all = await navigator.mediaDevices.enumerateDevices();
       const inputs = all.filter(d => d.kind === "audioinput");
       let unnamed = 0;
-      devices = inputs.map(d => ({
+      devices = inputs.filter(device => device.deviceId).map(d => ({
         deviceId: d.deviceId,
         label: d.label || `Microfone ${++unnamed}`,
       }));
@@ -196,23 +229,85 @@ function createVoiceEngine() {
     } catch {}
   }
 
+  async function watchPermission() {
+    if (permission === "unavailable") return;
+    try {
+      const status = await navigator.permissions.query({ name: "microphone" });
+      function sync() {
+        permission = status.state;
+        if (permission !== "granted") monitorRequest = null;
+        applyOutgoingGate();
+        refreshDevices();
+        if (permission === "granted" && rooms?.connected && settings.mode !== "off") ensureMicPermission();
+      }
+      status.addEventListener("change", sync);
+      sync();
+    } catch {
+      // A captura informa a permissão nos navegadores sem consulta de microfone.
+      refreshDevices();
+    }
+  }
+
+  async function syncOutgoingTrack() {
+    if (!rawTrack) {
+      outgoingTrack = null;
+      outgoingStream = null;
+      return;
+    }
+    const nextTrack = micDest?.stream.getAudioTracks()[0] ?? rawTrack;
+    const nextStream = nextTrack === rawTrack ? micStream : micDest.stream;
+    if (nextTrack === outgoingTrack) return;
+    outgoingTrack = nextTrack;
+    outgoingStream = nextStream;
+    for (const peer of peers.values()) await peer.setTrack(outgoingTrack, outgoingStream);
+    applyOutgoingGate();
+  }
+
   function applyOutgoingGate() {
     const pttHeld = pttCodes.size > 0;
-    const canCapture = Boolean(outgoingTrack) && permission === "granted";
-    const transmitting = canCapture && (settings.mode === "always" || (settings.mode === "ptt" && pttHeld));
-    const radio = canCapture && settings.mode !== "off" && pttHeld;
+    const canCapture = Boolean(rawTrack) && permission === "granted";
+    const transmitting = canCapture && settings.micVolume > 0 && (settings.mode === "always" || (settings.mode === "ptt" && pttHeld));
+    const radio = canCapture && settings.micVolume > 0 && settings.mode !== "off" && pttHeld;
     micActive = transmitting;
-    if (outgoingTrack) outgoingTrack.enabled = transmitting;
+    monitoring = Boolean(monitorRequest && canCapture && outgoingTrack && outgoingTrack !== rawTrack
+      && micCtx?.state === "running");
+    if (rawTrack) rawTrack.enabled = transmitting || monitoring;
+    if (outgoingTrack && outgoingTrack !== rawTrack) outgoingTrack.enabled = transmitting;
     if (micGain && micCtx) {
-      const gain = transmitting ? (settings.micVolume / 100) * 1.25 : 0;
-      micGain.gain.setTargetAtTime(gain, micCtx.currentTime, 0.018);
+      micGain.gain.setTargetAtTime(MIC_REFERENCE_GAIN * settings.micVolume / NORMAL_VOLUME, micCtx.currentTime, 0.018);
+      transmitGain.gain.setTargetAtTime(Number(transmitting), micCtx.currentTime, 0.018);
+      applyMonitorVolume();
     }
     if (rooms?.connected && (lastTx.speaking !== transmitting || lastTx.radio !== radio)) {
       lastTx = { speaking: transmitting, radio };
       rooms.sendVoice({ k: "tx", speaking: transmitting, radio });
     }
-    if (!transmitting && micLevel !== 0) micLevel = 0;
+    if (!transmitting && !monitoring && micLevel !== 0) micLevel = 0;
     emitState();
+  }
+
+  function applyMonitorVolume() {
+    if (!monitorGain) return;
+    const outputGain = window.SCAudioSettings?.gain("master") ?? 1;
+    monitorGain.gain.setTargetAtTime(monitoring ? outputGain * .35 : 0, micCtx.currentTime, .025);
+  }
+
+  function setMicMonitor(owner, enabled) {
+    if (!enabled) {
+      if (monitorRequest?.owner !== owner) return;
+      monitorRequest = null;
+      applyOutgoingGate();
+      return;
+    }
+    if (permission !== "granted" || !AudioContextType) return;
+    const request = monitorRequest = { owner };
+    unlockAudio();
+    applyOutgoingGate();
+    ensureMicPermission().then(ready => {
+      if (monitorRequest !== request) return;
+      if (!ready) setMicMonitor(owner, false);
+      else unlockAudio();
+    });
   }
 
   async function attachStream(stream) {
@@ -220,47 +315,73 @@ function createVoiceEngine() {
       for (const track of micStream.getTracks()) track.stop();
     }
     micStream = stream;
+    const track = rawTrack = stream.getAudioTracks()[0] ?? null;
+    track?.addEventListener("ended", () => {
+      if (rawTrack !== track) return;
+      rawTrack = null;
+      monitorRequest = null;
+      applyOutgoingGate();
+    }, { once: true });
     if (!micCtx && AudioContextType) {
       micCtx = new AudioContextType();
+      micHighPass = micCtx.createBiquadFilter();
+      micHighPass.type = "highpass";
+      micHighPass.frequency.value = 75;
+      micHighPass.Q.value = .707;
       micGain = micCtx.createGain();
+      const limiter = micCtx.createDynamicsCompressor();
+      limiter.threshold.value = -12;
+      limiter.knee.value = 8;
+      limiter.ratio.value = 10;
+      limiter.attack.value = .003;
+      limiter.release.value = .15;
+      transmitGain = micCtx.createGain();
+      transmitGain.gain.value = 0;
+      monitorGain = micCtx.createGain();
+      monitorGain.gain.value = 0;
       micAnalyser = micCtx.createAnalyser();
       micAnalyser.fftSize = 256;
       micDest = micCtx.createMediaStreamDestination();
-      micGain.connect(micAnalyser);
-      micGain.connect(micDest);
+      const silent = micCtx.createGain();
+      silent.gain.value = 0;
+      micHighPass.connect(micGain).connect(limiter);
+      limiter.connect(micAnalyser);
+      limiter.connect(transmitGain).connect(micDest);
+      limiter.connect(monitorGain).connect(micCtx.destination);
+      micAnalyser.connect(silent);
+      silent.connect(micCtx.destination);
+      micCtx.addEventListener("statechange", applyOutgoingGate);
     }
     if (micSource) micSource.disconnect();
-    if (micCtx && micGain && micDest) {
+    if (micCtx && micGain) {
       if (micCtx.state === "suspended") micCtx.resume().catch(() => {});
       micSource = micCtx.createMediaStreamSource(stream);
-      micSource.connect(micGain);
-      outgoingTrack = micDest.stream.getAudioTracks()[0] || null;
-    } else {
-      outgoingTrack = stream.getAudioTracks()[0] || null;
+      micSource.connect(micHighPass);
     }
-    for (const peer of peers.values()) await peer.setTrack(outgoingTrack);
+    outgoingTrack = null;
+    applyOutgoingGate();
+    await syncOutgoingTrack();
     applyOutgoingGate();
     startMeterLoop();
   }
 
   function startMeterLoop() {
     if (meterTimer || !micAnalyser) return;
-    const bins = new Uint8Array(micAnalyser.frequencyBinCount);
+    const samples = new Float32Array(micAnalyser.fftSize);
     meterTimer = setInterval(() => {
-      if (!micAnalyser || !micActive) {
+      if (!micAnalyser || (!micActive && !monitoring) || micCtx?.state !== "running") {
         if (micLevel !== 0) {
           micLevel = 0;
           emit("level", 0);
         }
         return;
       }
-      micAnalyser.getByteTimeDomainData(bins);
-      let peak = 0;
-      for (let i = 0; i < bins.length; i++) {
-        const v = Math.abs((bins[i] - 128) / 128);
-        if (v > peak) peak = v;
-      }
-      const next = Math.min(100, Math.round(peak * 180));
+      micAnalyser.getFloatTimeDomainData(samples);
+      let energy = 0;
+      for (const sample of samples) energy += sample * sample;
+      const db = 20 * Math.log10(Math.max(.00001, Math.sqrt(energy / samples.length)));
+      const target = clamp((db + 54) * 100 / 48, 0, 100);
+      const next = Math.round(Math.max(target, micLevel * .73));
       if (next !== micLevel) {
         micLevel = next;
         emit("level", next);
@@ -268,56 +389,61 @@ function createVoiceEngine() {
     }, 90);
   }
 
-  async function requestPermission(force = false) {
+  async function requestPermission(force = false, allowPrompt = false) {
     if (!navigator.mediaDevices?.getUserMedia) {
       permission = "unavailable";
       emitState();
       return false;
     }
-    if (capturePromise && !force && captureDeviceAttempt === settings.deviceId) return capturePromise;
+    if (!allowPrompt && permission !== "granted") return false;
+    if (!force && rawTrack?.readyState === "live" && permission === "granted") return true;
+    if (capturePromise && captureDeviceAttempt === settings.deviceId) return capturePromise;
     const targetDevice = settings.deviceId;
+    const attempt = ++captureSequence;
     captureDeviceAttempt = targetDevice;
-    const constraints = {
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        ...(targetDevice && targetDevice !== "default" ? { deviceId: { exact: targetDevice } } : {}),
-      },
+    const audioConstraints = {
+      echoCancellation: true,
+      noiseSuppression: settings.noiseSuppression,
+      autoGainControl: !AudioContextType,
+      channelCount: { ideal: 1 },
     };
+    const capture = async () => {
+      const device = targetDevice !== "default" ? { deviceId: { exact: targetDevice } } : {};
+      try {
+        return await navigator.mediaDevices.getUserMedia({ audio: { ...audioConstraints, ...device } });
+      } catch (error) {
+        if (!device.deviceId || !["OverconstrainedError", "NotFoundError"].includes(error.name)) throw error;
+        saveSettings({ ...settings, deviceId: "default" });
+        return navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      }
+    };
+    const withPrompt = allowPrompt && permission !== "granted" && window.SCSession?.withMicrophonePrompt;
     capturePromise = (async () => {
       try {
-        let stream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia(constraints);
-        } catch (err) {
-          if (targetDevice && targetDevice !== "default" && (err.name === "OverconstrainedError" || err.name === "NotFoundError")) {
-            saveSettings({ ...settings, deviceId: "default" });
-            stream = await navigator.mediaDevices.getUserMedia({
-              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-            });
-          } else {
-            throw err;
-          }
+        const stream = await (withPrompt ? withPrompt(capture) : capture());
+        if (attempt !== captureSequence) {
+          for (const track of stream.getTracks()) track.stop();
+          return false;
         }
         permission = "granted";
         await attachStream(stream);
         await refreshDevices();
         return true;
       } catch (err) {
+        if (attempt !== captureSequence) return false;
         permission = err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError" ? "denied" : "unavailable";
         await refreshDevices();
         emitState();
         return false;
       } finally {
-        capturePromise = null;
+        if (attempt === captureSequence) capturePromise = null;
       }
     })();
     return capturePromise;
   }
 
   function ensureMicPermission() {
-    if (permission === "granted" && outgoingTrack) return Promise.resolve(true);
+    if (permission === "granted" && rawTrack) return Promise.resolve(true);
     return requestPermission(false);
   }
 
@@ -328,13 +454,16 @@ function createVoiceEngine() {
     el.muted = true;
     el.playsInline = true;
     el.srcObject = stream;
+    (ensureSinkContainer() || document.body)?.append(el);
     el.play().catch(() => {});
 
     if (!ctx) {
       el.muted = false;
       return {
         pokeAudio: () => el.play().catch(() => {}),
-        apply: ({ userGain, muted }) => { el.volume = muted ? 0 : clamp(userGain, 0, 1); },
+        apply: ({ masterGain, lobby, radio }) => {
+          el.volume = clamp(masterGain * Math.max(lobby, radio), 0, 1);
+        },
         destroy: () => { el.srcObject = null; el.remove(); },
       };
     }
@@ -414,6 +543,12 @@ function createVoiceEngine() {
         if (el.paused) el.play().catch(() => {});
       },
       apply({ masterGain, lobby, prox, cutoff, pan, outdoorWet, indoorWet, radio }) {
+        const running = ctx.state === "running";
+        el.muted = running;
+        if (!running) {
+          el.volume = clamp(masterGain * Math.max(lobby, prox, radio), 0, 1);
+          if (el.paused && el.volume > 0) el.play().catch(() => {});
+        }
         const now = ctx.currentTime;
         userGain.gain.setTargetAtTime(masterGain, now, 0.03);
         lobbyGain.gain.setTargetAtTime(lobby, now, 0.04);
@@ -444,14 +579,20 @@ function createVoiceEngine() {
     const pendingCandidates = [];
     let makingOffer = false;
     let ignoreOffer = false;
-    let transceiver = null;
+    let isSettingRemoteAnswerPending = false;
     let graph = null;
 
-    if (outgoingTrack) {
-      const sender = pc.addTrack(outgoingTrack, micDest?.stream || micStream);
-      transceiver = pc.getTransceivers().find(t => t.sender === sender) || null;
-    } else {
-      transceiver = pc.addTransceiver("audio", { direction: "sendrecv" });
+    if (outgoingTrack && outgoingStream) {
+      pc.addTrack(outgoingTrack, outgoingStream);
+    } else if (rooms.playerId < id) {
+      pc.addTransceiver("audio", { direction: "recvonly" });
+    }
+
+    function audioTransceiver() {
+      const all = pc.getTransceivers();
+      return all.find(t => t.mid !== null && (t.receiver.track?.kind === "audio" || t.sender.track?.kind === "audio"))
+        || all.find(t => t.receiver.track?.kind === "audio" || t.sender.track?.kind === "audio")
+        || null;
     }
 
     pc.onicecandidate = ({ candidate }) => {
@@ -459,7 +600,6 @@ function createVoiceEngine() {
     };
 
     pc.onnegotiationneeded = async () => {
-      if (rooms.playerId >= id) return;
       try {
         makingOffer = true;
         await pc.setLocalDescription();
@@ -470,21 +610,37 @@ function createVoiceEngine() {
     };
 
     pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState === "failed" && rooms.playerId < id) {
+      if (pc.iceConnectionState === "failed") {
         try { pc.restartIce(); } catch {}
       }
+      emitState();
     };
+
+    pc.onconnectionstatechange = () => emitState();
 
     pc.ontrack = (event) => {
       const stream = event.streams?.[0] || new MediaStream([event.track]);
+      event.track.addEventListener("unmute", () => {
+        graph?.pokeAudio();
+        updateRouting();
+      });
       graph?.destroy();
       graph = buildPeerGraph(stream);
       updateRouting();
+      emitState();
     };
 
-    async function setTrack(track) {
-      if (!transceiver?.sender) return;
-      try { await transceiver.sender.replaceTrack(track); } catch {}
+    async function setTrack(track, stream) {
+      if (!track) return;
+      const t = audioTransceiver();
+      if (t) {
+        try {
+          if (t.direction !== "sendrecv") t.direction = "sendrecv";
+          await t.sender.replaceTrack(track);
+        } catch {}
+      } else if (stream) {
+        pc.addTrack(track, stream);
+      }
     }
 
     async function handleSignal(kind, payload) {
@@ -499,20 +655,32 @@ function createVoiceEngine() {
         }
         return;
       }
-      const offerCollision = kind === "offer" && (makingOffer || pc.signalingState !== "stable");
+      const readyForOffer = !makingOffer && (pc.signalingState === "stable" || isSettingRemoteAnswerPending);
+      const offerCollision = kind === "offer" && !readyForOffer;
       ignoreOffer = !polite && offerCollision;
       if (ignoreOffer) return;
       try {
+        isSettingRemoteAnswerPending = kind === "answer";
         await pc.setRemoteDescription(payload);
+        isSettingRemoteAnswerPending = false;
         while (pendingCandidates.length) {
           const cand = pendingCandidates.shift();
           try { await pc.addIceCandidate(cand); } catch {}
         }
         if (kind === "offer") {
+          // Se já possuímos microfone ao responder pela primeira vez, garanta envio bidirecional.
+          const t = audioTransceiver();
+          if (t && outgoingTrack) {
+            if (t.direction !== "sendrecv") t.direction = "sendrecv";
+            if (t.sender.track !== outgoingTrack) {
+              try { await t.sender.replaceTrack(outgoingTrack); } catch {}
+            }
+          }
           await pc.setLocalDescription();
           rooms.sendVoice({ k: "sig", to: id, kind: "answer", payload: pc.localDescription.toJSON() });
         }
       } catch (err) {
+        isSettingRemoteAnswerPending = false;
         console.warn("WebRTC signal error", err);
       }
     }
@@ -525,30 +693,35 @@ function createVoiceEngine() {
       graph?.pokeAudio();
     }
 
+    function status() {
+      const ice = pc.iceConnectionState;
+      const conn = pc.connectionState;
+      if (conn === "connected" || ice === "connected" || ice === "completed") return "connected";
+      if (conn === "failed" || ice === "failed") return "failed";
+      return "connecting";
+    }
+
     function destroy() {
       graph?.destroy();
       graph = null;
       pc.onicecandidate = null;
       pc.onnegotiationneeded = null;
+      pc.oniceconnectionstatechange = null;
+      pc.onconnectionstatechange = null;
       pc.ontrack = null;
       pc.close();
     }
 
-    // Inicia negociação de forma determinística pelo menor ID.
-    if (rooms.playerId < id) {
+    // Drena sinais que chegaram antes de este par existir localmente.
+    const queued = pendingSignals.get(id);
+    if (queued?.length) {
+      pendingSignals.delete(id);
       queueMicrotask(async () => {
-        if (pc.signalingState !== "stable" || pc.localDescription) return;
-        try {
-          makingOffer = true;
-          await pc.setLocalDescription();
-          rooms.sendVoice({ k: "sig", to: id, kind: "offer", payload: pc.localDescription.toJSON() });
-        } catch {} finally {
-          makingOffer = false;
-        }
+        for (const msg of queued) await handleSignal(msg.kind, msg.payload);
       });
     }
 
-    return { id, setTrack, handleSignal, applyAudio, pokeAudio, destroy };
+    return { id, setTrack, handleSignal, applyAudio, pokeAudio, status, destroy };
   }
 
   function reconcilePeers() {
@@ -556,6 +729,7 @@ function createVoiceEngine() {
       for (const peer of peers.values()) peer.destroy();
       peers.clear();
       remoteTx.clear();
+      pendingSignals.clear();
       if (activeRadios.size) {
         activeRadios.clear();
         emit("radio-change", []);
@@ -570,13 +744,13 @@ function createVoiceEngine() {
         peer.destroy();
         peers.delete(id);
         remoteTx.delete(id);
+        pendingSignals.delete(id);
       }
     }
     for (const [id, player] of activeOnline) {
       if (player.voice && !remoteTx.has(id)) remoteTx.set(id, { ...player.voice });
       if (!peers.has(id)) peers.set(id, createPeer(player));
     }
-    // Reenvia estado atual de transmissão ao conectar/entrar na sala.
     if (lastTx.speaking || lastTx.radio) rooms.sendVoice({ k: "tx", ...lastTx });
     updateRouting();
     emitState();
@@ -585,7 +759,8 @@ function createVoiceEngine() {
   function updateRouting() {
     const rosterMap = new Map((rooms?.room?.players || []).map(p => [p.id, p]));
     const remoteMap = new Map((levelState.remotes || []).map(r => [r.id, r]));
-    const effectsGain = window.SCAudioSettings ? window.SCAudioSettings.gain("effects") : 1;
+    const effectsGain = window.SCAudioSettings?.gain("effects") ?? 1;
+    const overallGain = window.SCAudioSettings?.gain("master") ?? 1;
     const prevRadios = new Set(activeRadios.keys());
     let newBeep = false;
     const nextRadios = new Map();
@@ -593,7 +768,7 @@ function createVoiceEngine() {
     for (const [id, peer] of peers) {
       const pref = getPeerPref(id);
       const muted = pref.muted || pref.volume <= 0;
-      const masterGain = muted ? 0 : (pref.volume / 100) * 1.25;
+      const masterGain = muted ? 0 : (pref.volume / NORMAL_VOLUME) * 1.25 * overallGain;
       if (!levelState.active) {
         peer.applyAudio({ masterGain, lobby: 1, prox: 0, cutoff: 18000, pan: 0, outdoorWet: 0, indoorWet: 0, radio: 0 });
         continue;
@@ -601,7 +776,6 @@ function createVoiceEngine() {
       const remote = remoteMap.get(id);
       const tx = remoteTx.get(id) || { speaking: false, radio: false };
       if (!remote) {
-        // Caso o jogador remoto ainda não tenha enviado pacote de fase, permite rádio se estiver pressionando PTT.
         if (tx.radio && !muted) {
           const info = rosterMap.get(id);
           nextRadios.set(id, { id, name: info?.name || "Aliado", character: info?.character || "dante" });
@@ -639,7 +813,6 @@ function createVoiceEngine() {
       radioNoiseGain.gain.setTargetAtTime(staticGain, playCtx.currentTime, 0.03);
     }
 
-    // Mantém ordem de entrada; quem começou por último fica no final (destaque no HUD).
     let changed = activeRadios.size !== nextRadios.size;
     for (const key of activeRadios.keys()) {
       if (!nextRadios.has(key)) {
@@ -680,7 +853,16 @@ function createVoiceEngine() {
     rooms.events.addEventListener("accepted", reconcilePeers);
     rooms.events.addEventListener("voice", ({ detail }) => {
       if (detail.k === "sig") {
-        peers.get(detail.from)?.handleSignal(detail.kind, detail.payload);
+        const peer = peers.get(detail.from);
+        if (peer) peer.handleSignal(detail.kind, detail.payload);
+        else {
+          let list = pendingSignals.get(detail.from);
+          if (!list) {
+            list = [];
+            pendingSignals.set(detail.from, list);
+          }
+          if (list.length < 40) list.push(detail);
+        }
       } else if (detail.k === "tx") {
         remoteTx.set(detail.id, { speaking: detail.speaking, radio: detail.radio });
         updateRouting();
@@ -690,11 +872,14 @@ function createVoiceEngine() {
   }
 
   navigator.mediaDevices?.addEventListener?.("devicechange", refreshDevices);
-  refreshDevices();
+  watchPermission();
 
   window.addEventListener("pointerdown", unlockAudio, true);
   window.addEventListener("keydown", unlockAudio, true);
-  window.addEventListener("sc-audio-state", updateRouting);
+  window.addEventListener("sc-audio-state", () => {
+    updateRouting();
+    applyMonitorVolume();
+  });
   window.addEventListener("blur", clearPtt);
   document.addEventListener("visibilitychange", () => { if (document.hidden) clearPtt(); });
 
@@ -715,22 +900,31 @@ function createVoiceEngine() {
   return {
     events,
     getState,
+    unlockAudio,
     ensureMicPermission,
-    requestPermission,
+    requestPermission: () => requestPermission(true, true),
     refreshDevices,
+    setMicMonitor,
     setPttKey,
     clearPtt,
     setMode(mode) {
       if (!VALID_MODES.has(mode) || mode === settings.mode) return;
       saveSettings({ ...settings, mode });
-      if (mode !== "off" && permission !== "granted") requestPermission(false);
+      if (mode !== "off") ensureMicPermission();
       applyOutgoingGate();
     },
     setDevice(deviceId) {
       const next = typeof deviceId === "string" && deviceId ? deviceId : "default";
       if (next === settings.deviceId) return;
       saveSettings({ ...settings, deviceId: next });
-      if (permission === "granted" || settings.mode !== "off") requestPermission(true);
+      if (permission === "granted") requestPermission(true);
+    },
+    setNoiseSuppression(enabled) {
+      if (settings.noiseSuppression === enabled) return;
+      saveSettings({ ...settings, noiseSuppression: enabled });
+      if (rawTrack?.applyConstraints) {
+        rawTrack.applyConstraints({ ...rawTrack.getConstraints(), noiseSuppression: enabled }).catch(() => requestPermission(true));
+      }
     },
     setMicVolume(volume) {
       const next = clamp(Math.round(volume), 0, 100);
@@ -766,7 +960,9 @@ if (embedded) {
   try { parentVoice = window.parent.SCVoice || null; } catch {}
   if (parentVoice) {
     const heldCodes = new Set();
+    const unlock = () => parentVoice.unlockAudio?.();
     const onKeyDown = (event) => {
+      unlock();
       if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
       if (event.target?.closest?.("input, textarea, select, [contenteditable]")) return;
       if (document.querySelector("dialog[open]")) return;
@@ -786,11 +982,13 @@ if (embedded) {
     const releaseAll = () => {
       for (const code of [...heldCodes]) releaseCode(code);
     };
+    window.addEventListener("pointerdown", unlock, true);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", releaseAll);
     window.addEventListener("pagehide", () => {
       releaseAll();
+      window.removeEventListener("pointerdown", unlock, true);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", releaseAll);
