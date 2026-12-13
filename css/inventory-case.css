@@ -266,6 +266,8 @@
 }
 .inventory-context button + button { border-top-color: #88695040; }
 .inventory-context button[aria-disabled=true] { color: #af9e8e; cursor: var(--cursor-disabled); }
+.inventory-context button[aria-haspopup=menu]::after { content: "›"; float: right; padding-left: 1rem; }
+.inventory-submenu { min-width: 9rem; }
 .inventory-context button:is(:hover, :focus-visible) {
   outline: none;
   border-color: #977253;

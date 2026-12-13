@@ -1,4 +1,5 @@
 import { itemSprite } from "./item-sprites.js";
+import { inventoryColumns, inventoryRows, inventorySlots, inventoryItemFits, packInventory } from "../shared/inventory-layout.js";
 
 export function createInventoryCase(inventoryCase, {
   play, hotkeyFor = () => null, equipped = () => false, actionsFor = () => [],
@@ -7,28 +8,12 @@ export function createInventoryCase(inventoryCase, {
   const dropPreview = inventoryCase.querySelector(".inventory-drop");
   const sortLatch = inventoryCase.querySelector(".inventory-sort-latch");
   const rotateLatch = inventoryCase.querySelector(".inventory-rotate-latch");
-  const inventoryColumns = 10;
-  const inventoryRows = 7;
-  const inventorySlots = Array.from({ length: inventoryColumns * inventoryRows }, (_, index) => ({
-    column: index % inventoryColumns,
-    row: Math.floor(index / inventoryColumns),
-  }));
   const inventoryDirections = {
     ArrowUp: [0, -1],
     ArrowDown: [0, 1],
     ArrowLeft: [-1, 0],
     ArrowRight: [1, 0],
   };
-  function packItems(items) {
-    const packed = [];
-    const ordered = [...items].sort((a, b) => b.height - a.height || b.width - a.width);
-    for (const item of ordered) {
-      const position = inventorySlots.find((slot) => itemFits(item, slot, packed));
-      if (!position) return null;
-      packed.push({ item, ...position, width: item.width, height: item.height });
-    }
-    return packed;
-  }
 
   inventoryGrid.style.setProperty("--columns", inventoryColumns);
   inventoryGrid.style.setProperty("--rows", inventoryRows);
@@ -49,7 +34,10 @@ export function createInventoryCase(inventoryCase, {
   menu.className = "inventory-context";
   menu.setAttribute("role", "menu");
   menu.setAttribute("popover", "manual");
-  inventoryCase.append(menu);
+  const submenu = menu.cloneNode();
+  submenu.classList.add("inventory-submenu");
+  let submenuTrigger = null;
+  inventoryCase.append(menu, submenu);
 
   function positionItem(element, { column, row, width, height }) {
     element.style.setProperty("--item-column", column + 1);
@@ -75,9 +63,59 @@ export function createInventoryCase(inventoryCase, {
     if (!menuItem) return false;
     const item = menuItem;
     menuItem = null;
+    closeSubmenu();
     menu.hidePopover();
     if (restoreFocus && item.button.isConnected) item.button.focus({ preventScroll: true });
     return true;
+  }
+
+  function closeSubmenu(restoreFocus = false) {
+    if (!submenuTrigger) return;
+    const button = submenuTrigger;
+    submenuTrigger = null;
+    button.setAttribute("aria-expanded", "false");
+    submenu.hidePopover();
+    if (restoreFocus) button.focus({ preventScroll: true });
+  }
+
+  function focusMenu(panel) {
+    (panel.querySelector("[aria-disabled=false]") ?? panel.firstElementChild)?.focus({ preventScroll: true });
+  }
+
+  function actionButton({ label, run, unavailable, children }) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "menuitem");
+    button.setAttribute("aria-disabled", String(Boolean(unavailable)));
+    button.textContent = label;
+    if (unavailable) button.title = unavailable;
+    if (children) {
+      button.setAttribute("aria-haspopup", "menu");
+      button.setAttribute("aria-expanded", "false");
+    }
+    button.addEventListener("click", () => {
+      if (unavailable) return;
+      if (children) {
+        if (submenuTrigger === button) { closeSubmenu(true); return; }
+        const actions = children();
+        if (!actions.length) return;
+        submenu.replaceChildren(...actions.map(actionButton));
+        submenu.setAttribute("aria-label", label);
+        submenuTrigger = button;
+        button.setAttribute("aria-expanded", "true");
+        submenu.showPopover();
+        const main = menu.getBoundingClientRect();
+        const row = button.getBoundingClientRect();
+        const left = main.right + submenu.offsetWidth < innerWidth - 8 ? main.right - 1 : main.left - submenu.offsetWidth + 1;
+        submenu.style.left = `${Math.max(8, left)}px`;
+        submenu.style.top = `${Math.max(8, Math.min(row.top - 1, innerHeight - submenu.offsetHeight - 8))}px`;
+        focusMenu(submenu);
+        return;
+      }
+      closeMenu(true);
+      if (run?.()) play?.("click");
+    });
+    return button;
   }
 
   function openMenu(event, item) {
@@ -88,22 +126,8 @@ export function createInventoryCase(inventoryCase, {
     selectItem(item, true);
     const actions = actionsFor(item);
     if (!actions.length || inventoryCase.inert) return;
-    menu.replaceChildren();
+    menu.replaceChildren(...actions.map(actionButton));
     menu.setAttribute("aria-label", item.name);
-    for (const { label, run, unavailable } of actions) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.setAttribute("role", "menuitem");
-      button.setAttribute("aria-disabled", String(Boolean(unavailable)));
-      button.textContent = label;
-      if (unavailable) button.title = unavailable;
-      button.addEventListener("click", () => {
-        if (unavailable) return;
-        closeMenu(true);
-        if (run()) play?.("click");
-      });
-      menu.append(button);
-    }
     const bounds = item.button.getBoundingClientRect();
     const pointer = event.type === "contextmenu" && (event.clientX || event.clientY);
     const x = pointer ? event.clientX : bounds.left + bounds.width / 2;
@@ -113,23 +137,36 @@ export function createInventoryCase(inventoryCase, {
     const padding = 8;
     menu.style.left = `${Math.max(padding, Math.min(x, innerWidth - menu.offsetWidth - padding))}px`;
     menu.style.top = `${Math.max(padding, Math.min(y, innerHeight - menu.offsetHeight - padding))}px`;
-    (menu.querySelector("[aria-disabled=false]") ?? menu.firstElementChild).focus({ preventScroll: true });
+    focusMenu(menu);
   }
 
   document.addEventListener("pointerdown", event => {
-    if (!menu.contains(event.target)) closeMenu();
+    if (!menu.contains(event.target) && !submenu.contains(event.target)) closeMenu();
   }, true);
   window.addEventListener("blur", () => closeMenu());
-  menu.addEventListener("keydown", event => {
+  function navigateMenu(event) {
+    if (event.key === "ArrowRight" && event.target.getAttribute("aria-haspopup") === "menu") {
+      event.preventDefault();
+      if (submenuTrigger !== event.target) event.target.click();
+      else focusMenu(submenu);
+      return;
+    }
+    if (event.key === "ArrowLeft" && event.currentTarget === submenu) {
+      event.preventDefault();
+      closeSubmenu(true);
+      return;
+    }
     const keys = ["ArrowUp", "ArrowDown", "Home", "End"];
     if (!keys.includes(event.key)) return;
     event.preventDefault();
-    const buttons = [...menu.children];
+    const buttons = [...event.currentTarget.children];
     const index = buttons.indexOf(document.activeElement);
     const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
       : (index + buttons.length + (event.key === "ArrowDown" ? 1 : -1)) % buttons.length;
     buttons[next]?.focus();
-  });
+  }
+  menu.addEventListener("keydown", navigateMenu);
+  submenu.addEventListener("keydown", navigateMenu);
 
   function containsCell(item, column, row) {
     return column >= item.column && column < item.column + item.width
@@ -147,12 +184,7 @@ export function createInventoryCase(inventoryCase, {
   }
 
   function itemFits(item, { column, row, width = item.width, height = item.height }, placedItems = activeItems) {
-    const right = column + width;
-    const bottom = row + height;
-    return column >= 0 && right <= inventoryColumns && row >= 0 && bottom <= inventoryRows
-      && !placedItems.some((other) => other !== item && (other.quantity ?? 1) > 0
-        && column < other.column + other.width && right > other.column
-        && row < other.row + other.height && bottom > other.row);
+    return inventoryItemFits(item, { column, row, width, height }, placedItems);
   }
 
   function updateItem(item) {
@@ -207,7 +239,7 @@ export function createInventoryCase(inventoryCase, {
 
   sortLatch.addEventListener("click", () => {
     if (drag) clearDrag();
-    const packed = packItems(activeItems.filter(item => item.quantity > 0));
+    const packed = packInventory(activeItems.filter(item => item.quantity > 0));
     if (!packed) return;
     for (const { item, column, row } of packed) {
       Object.assign(item, { column, row });
@@ -285,7 +317,7 @@ export function createInventoryCase(inventoryCase, {
     inventoryCase.dataset.character = character;
     activeItems = items;
     if (items.some(item => item.column === undefined)) {
-      const packed = packItems(items.filter(item => item.quantity > 0));
+      const packed = packInventory(items.filter(item => item.quantity > 0));
       if (!packed) throw new RangeError("Os itens iniciais não cabem na maleta.");
       for (const { item, column, row } of packed) Object.assign(item, { column, row });
     }
@@ -460,11 +492,12 @@ export function createInventoryCase(inventoryCase, {
     dismissMenuKey(event) {
       if (!menuItem) return false;
       if (event.key === "Escape" || event.key === "Tab") {
-        closeMenu(true);
+        if (event.key === "Escape" && submenuTrigger) closeSubmenu(true);
+        else closeMenu(true);
         event.preventDefault();
         return true;
       }
-      return menu.contains(event.target) && !["KeyQ", "KeyE"].includes(event.code);
+      return (menu.contains(event.target) || submenu.contains(event.target)) && !["KeyQ", "KeyE"].includes(event.code);
     },
     cancelDrag() { closeMenu(); if (drag) clearDrag(); },
     itemAt(target) {

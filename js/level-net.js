@@ -28,6 +28,9 @@ const offline = {
   begin() {},
   end() {},
   event() {},
+  enemyHit() {},
+  async help() { return false; },
+  async transfer() { return false; },
   world() {},
   seconds: now => now / 1000,
 };
@@ -81,6 +84,15 @@ export function createLevelNet(session, handlers) {
         knownWorld.add(packet.key);
         handlers.world(packet.key);
         break;
+      case "enemy":
+        handlers.enemy(packet.enemy, packet.health);
+        break;
+      case "revive":
+        handlers.revive(packet.x);
+        break;
+      case "inventory":
+        handlers.inventory(packet.inventory, packet);
+        break;
     }
   }
 
@@ -121,6 +133,8 @@ export function createLevelNet(session, handlers) {
         knownWorld.add(key);
         handlers.world(key);
       }
+      snapshot.enemies?.forEach((health, id) => handlers.enemy(id, health));
+      if (snapshot.inventory) handlers.inventory(snapshot.inventory);
       joined = true;
       // Objetivos que este jogador concluiu enquanto estava fora do ar chegam a todos.
       for (const key of localWorld) {
@@ -158,6 +172,22 @@ export function createLevelNet(session, handlers) {
       if (!joined) return;
       tick(true);
       rooms.sendGame({ k: "e", ...payload });
+    },
+    enemyHit(enemy, kind) {
+      if (!joined) return;
+      tick(true);
+      rooms.sendGame({ k: "hit", enemy, kind });
+    },
+    async help(target) {
+      if (!joined) return false;
+      tick(true);
+      try { return await rooms.action("level-help", { target }); }
+      catch { return false; }
+    },
+    async transfer(target, item, version) {
+      if (!joined) return false;
+      tick(true);
+      return rooms.action("level-transfer", { target, item, version });
     },
     // Estado do mundo que vale para todos: portas destrancadas, objetivos concluídos.
     world(key) {

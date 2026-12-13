@@ -14,14 +14,15 @@ import { characters, createLevelPlayer, grenadeThrow, meleeActionFor, playerImag
   reloadAction } from "./level-player-art.js";
 import { createLevelCombatFX } from "./level-combat-fx.js";
 import { playLevelSound, updateLevelBreathing, updateLevelRain } from "./level-sound.js";
-import { aimDrawTime, aimSpread, followBody, followHeading, headingDifference, isGroundMeleeAngle, shortAimLimits,
+import { aimDrawTime, aimSpread, flashlightAimLimits, followBody, followHeading, headingDifference, isGroundMeleeAngle, shortAimLimits,
   shotAccuracyRecovery, shotDirection, shotTravel, soften, worldAimHeading } from "./level-aim.js";
 import { canAct, movementPace, stancePace, updateTravel, walkStrideLength } from "./level-motion.js";
 import { createLevelVision, sampleExposure, visionCone } from "./level-vision.js";
 import { createLevelHud } from "./level-hud.js";
-import { equipmentSlot, isUsableItem } from "../shared/starting-kit.js";
+import { equipmentSlot, inventoryCatalog, isUsableItem } from "../shared/starting-kit.js";
+import { findInventorySpace, inventoryLayout } from "../shared/inventory-layout.js";
 import { assignWeaponShortcut, consumeItem, createSurvivalState, cycleConsumable, equipItem, equipShortcut,
-  equippedConsumable, reloadWeapon, updateStamina } from "./level-survival.js";
+  equippedConsumable, reloadWeapon, replaceInventory, updateStamina } from "./level-survival.js";
 import { createLevelSigns, drawLevelSigns, signImageSources } from "./level-signs.js";
 import { createInventoryCase } from "./inventory-case.js";
 import { createLevelGrenades, drawGrenadePreview, planGrenade } from "./level-grenades.js";
@@ -31,11 +32,16 @@ import { createLevelMission } from "./level-mission.js";
 import { createLevelNet, openLevelSession } from "./level-net.js";
 import { createRemoteCrew } from "./level-remote.js";
 import { createLevelRadio } from "./level-radio.js";
+import { abilityPose, beginHelp, beginRoll, escapeGrapple, stepAbilities, stepRadio } from "./level-abilities.js";
+import { createLevelElevation } from "./level-elevation.js";
+import { createLevelEnemies } from "./level-enemies.js";
+import { LEVEL_BASE_Y } from "../shared/level-net.js";
 import { canvasDensity, lowPower } from "./render-budget.js";
 import { createLevelGame, createTravelBody } from "./level-game.js";
 
 const canvas = document.getElementById("level-scene");
 const status = document.getElementById("level-status");
+const helpPrompt = document.getElementById("level-help-prompt");
 const characterButton = document.getElementById("level-character");
 const reticle = document.getElementById("level-reticle");
 const weaponMarker = document.getElementById("level-weapon-marker");
@@ -48,7 +54,7 @@ const dialogButtons = document.querySelectorAll(".level-actions button:is([data-
 const dialogs = [...document.querySelectorAll("dialog.game-dialog")];
 const hasOpenDialog = () => dialogs.some(dialog => dialog.open);
 const completeTraversal = createLevelMission(document.getElementById("level"), () => net.world("mission.traversal"));
-const world = { width: 0, groundY: 912, ambientLight: .44, actors: [] };
+const world = { width: 0, groundY: LEVEL_BASE_Y, ambientLight: .44, actors: [] };
 const params = new URLSearchParams(location.search);
 const session = openLevelSession();
 // Dentro de uma sala, o personagem é o escolhido no lobby (não o do parâmetro de teste).
@@ -80,14 +86,20 @@ function toast(message) {
 
 // Fase compartilhada: os outros jogadores da sala, o estado de mundo e o relógio comum.
 let crew = null;
+let inventoryVersion = 0;
 const net = createLevelNet(session, {
   capture: () => ({
     x: roundTo(player.x, 1), v: Math.round(player.speed),
-    i: artwork?.door.active ? 0 : movementInput(),
+    y: roundTo(player.y, 1), g: player.grounded,
+    i: artwork?.door.active || player.climb ? 0 : movementInput(),
     r: player.running, c: player.crouched, a: player.aiming, la: player.flashlight,
     wh: roundTo(player.weaponHeading, 3), lh: roundTo(player.lookHeading, 3), lt: roundTo(player.lookTilt, 3),
     tf: player.targetFacing, f: player.facing, in: Boolean(artwork?.door.inside),
     pg: player.preparingGrenade ?? "", w: player.survival.weapon,
+    pose: player.specialPose && [player.specialPose.track, roundTo(player.specialPose.progress, 3)],
+    condition: player.condition ?? null, bleedout: roundTo(player.bleedout ?? 0, 2),
+    inventory: inventoryLayout(player.survival.inventory).map(item => inventoryCatalog[item.type].firearm
+      ? { ...item, rounds: player.survival.magazineRounds(item.type) } : item), iv: inventoryVersion,
   }),
   reset: () => crew?.clear(),
   member: (info, announce) => {
@@ -113,6 +125,21 @@ const net = createLevelNet(session, {
     if (key === "mission.traversal") completeTraversal(true);
     requestFrame();
   },
+  enemy: (id, health) => {
+    enemies.setHealth(id, health);
+    requestFrame();
+  },
+  revive: x => {
+    if (player.condition !== "downed" || player.ability || player.bleedout <= 0) return;
+    player.facing = player.targetFacing = Math.sign(x - player.x) || player.facing;
+    beginHelp(player, true);
+    requestFrame();
+  },
+  inventory: syncInventory,
+});
+const enemies = createLevelEnemies(world.groundY, (id, kind) => {
+  if (net.online) net.enemyHit(id, kind);
+  else enemies.applyHit(id, kind);
 });
 const inventory = createInventoryCase(inventoryCase, {
   play: kind => window.SCSession.playInventory(kind),
@@ -131,6 +158,15 @@ const inventory = createInventoryCase(inventoryCase, {
     } });
     if (isUsableItem(item)) actions.push({ label: "Usar", unavailable: blocked
       || (item.antiviral && player.survival.infection === 0 ? "Sem infecção." : ""), run: () => startHealing(item) });
+    actions.push({ label: "Enviar item", unavailable: blocked || (!crew?.inventoryTargets().length ? "Nenhum outro jogador na fase." : ""),
+      children: () => (crew?.inventoryTargets() ?? []).map(({ id, name, inventory }) => ({
+        label: name,
+        unavailable: !inventory ? "Aguardando a maleta do aliado."
+          : inventory.some(entry => entry.type === item.type) || findInventorySpace(inventoryCatalog[item.type], inventory)
+            ? "" : "A maleta está sem espaço para esse item.",
+        run: () => sendInventoryItem(id, item),
+      })),
+    });
     return actions;
   },
 });
@@ -139,6 +175,7 @@ const facingDeadZone = 6;
 const pointer = { x: 0, y: 0, known: false };
 let hovered;
 let aimHeld = false;
+let flashlightOn = false;
 const combat = createLevelCombatFX();
 const grenades = createLevelGrenades();
 const vision = createLevelVision();
@@ -171,7 +208,7 @@ const dividerPlacements = [
   { crop: [1893, 0, 279, 714], centerX: 219, seamX: thirdPartX + (1904 - thirdPartSourceX) * thirdPartScale,
     scale: .91, mirrored: true },
 ];
-const movementKeys = new Set(["KeyA", "KeyD", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight"]);
+const movementKeys = new Set(["KeyA", "KeyD", "KeyW", "KeyS", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight"]);
 const held = new Set();
 const consumableKeys = { KeyE: "herb", KeyQ: "grenade" };
 const itemHolds = new Map();
@@ -386,7 +423,8 @@ function pointerInWorld(bounds = canvas.getBoundingClientRect()) {
 }
 
 function steerTowardPointer() {
-  if (!pointer.known || artwork.door.active || player.attack?.kind === "knife" || player.attack?.kind === "throw") return;
+  if (!pointer.known || artwork.door.active || player.ability || player.condition === "dead"
+    || player.attack?.kind === "knife" || player.attack?.kind === "throw") return;
   const dx = pointerInWorld().x - player.x;
   if (Math.abs(dx) > facingDeadZone) player.targetFacing = Math.sign(dx);
 }
@@ -411,7 +449,7 @@ function updateLook(time, delta) {
   player.lookHeading = followHeading(player.lookHeading, target, delta);
   player.lookTilt = followHeading(player.lookTilt, tilt, delta);
   player.headPitch = clamp(player.lookTilt, -.32, .29);
-  const turning = followBody(player, delta);
+  const turning = !player.ability && player.condition !== "dead" && followBody(player, delta);
   return turning || Math.abs(headingDifference(player.lookHeading, target)) > .002 || Math.abs(player.lookTilt - tilt) > .002;
 }
 
@@ -425,8 +463,8 @@ function updateAim({ x, y }, time, delta) {
   if (!origin) return;
   const shortAim = flashlight || artwork.playerArt.supportsShortAim(player);
   const distance = Math.max(shortAim ? 6 : 37, (x - origin.x) * player.targetFacing);
-  const tilt = clamp(Math.atan2(y - origin.y, distance), shortAim ? shortAimLimits.up : -.88,
-    shortAim ? shortAimLimits.down : .78);
+  const limits = flashlight ? flashlightAimLimits : shortAimLimits;
+  const tilt = clamp(Math.atan2(y - origin.y, distance), shortAim ? limits.up : -.88, shortAim ? limits.down : .78);
   const heading = worldAimHeading(tilt, player.targetFacing);
   player.weaponHeading = followHeading(player.weaponHeading, heading, delta - settleTime);
 }
@@ -460,10 +498,12 @@ function draw(context, time, delta) {
   const frame = { width: sceneWidth, height: sceneHeight, cameraX, cameraY, groundTop, indoors: door.inside,
     time, delta, pixelScale, nearPanel, worldWidth: world.width, reduceMotion: motionPreference.matches };
   const flashLights = combat.lights(frame);
-  if (crew) world.actors = crew.visible(door.inside);
+  const allies = crew?.visible(door.inside) ?? [];
+  world.actors = door.inside ? allies : allies.concat(enemies.actors);
   const beams = world.actors.flatMap(actor => actor.flashlight?.(frame) ?? []);
   const beam = playerArt.flashlightBeam(player, time, frame.reduceMotion);
   if (beam) beams.push(beam);
+  updateHelpPrompt(frame);
   context.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
   if (door.inside) {
     const room = vision.beginGameplay(context, frame);
@@ -471,19 +511,21 @@ function draw(context, time, delta) {
     const eyes = playerArt.eyes(player, time, frame.reduceMotion);
     const eyeX = eyes.x - cameraX;
     const eyeY = eyes.y - cameraY;
-    const cone = visionCone(eyeX, eyeY, player.lookHeading, sampleExposure(eyeX, eyeY, insideLights, .19));
-    vision.prepare(frame, cone, player.x - cameraX, groundTop - 57, world.actors.length > 0);
+    const cone = visionCone(eyeX, eyeY, beam?.heading ?? player.lookHeading,
+      sampleExposure(eyeX, eyeY, insideLights, .19), Boolean(beam));
+    vision.prepare(frame, cone, player.x - cameraX, eyeY, world.actors.length > 0);
     const lights = insideLights.concat(flashLights);
     lighting.glow(room, frame, flashLights, "gameplay");
     lighting.flashlights(room, frame, beams);
     crew?.setLights(lights);
     vision.drawActors(room, frame, world.actors);
-    playerArt.draw(room, player, frame, lights);
+    playerArt.draw(room, player, frame, lights, false);
     combat.draw(room, frame);
     grenades.draw(room, frame);
     vision.drawGameplay(context, frame);
     if (player.preparingGrenade) drawGrenadePreview(context, frame, grenadePlan());
     sky.vignette(context, frame);
+    playerArt.drawBleedout(context, player, frame);
     drawReticle(time);
     door.update(frame, player, canvas.clientWidth / sceneWidth, hasOpenDialog());
     return;
@@ -496,8 +538,8 @@ function draw(context, time, delta) {
   const eyeY = eyes.y - cameraY;
   const light = sampleExposure(eyeX, eyeY, ambientLights, world.ambientLight);
   exposure = exposure === undefined || frame.reduceMotion ? light : soften(exposure, light, 4.7, delta);
-  const cone = visionCone(eyeX, eyeY, player.lookHeading, exposure);
-  vision.prepare(frame, cone, player.x - cameraX, groundTop - 57, world.actors.length > 0);
+  const cone = visionCone(eyeX, eyeY, beam?.heading ?? player.lookHeading, exposure, Boolean(beam));
+  vision.prepare(frame, cone, player.x - cameraX, eyeY, world.actors.length > 0);
   const farPanel = backgroundPanel(far, sceneWidth, cameraX, { factor: depth.far, focus: .83, anchor: .74,
     y: distantTop, height: sceneHeight - distantTop });
   drawBackground(context, far, frame, farPanel, { alternate: sky.reflection });
@@ -525,7 +567,7 @@ function draw(context, time, delta) {
   weather.ground(gameplayPaint, frame, lights);
   lighting.flashlights(gameplayPaint, frame, beams);
   vision.drawActors(gameplayPaint, frame, world.actors);
-  playerArt.draw(gameplayPaint, player, frame, lights);
+  playerArt.draw(gameplayPaint, player, frame, lights, false);
   combat.draw(gameplayPaint, frame);
   grenades.draw(gameplayPaint, frame);
   vision.drawGameplay(context, frame);
@@ -556,8 +598,43 @@ function draw(context, time, delta) {
   lighting.glow(context, frame, lights, "foreground");
   weather.foreground(context, frame);
   sky.vignette(context, frame);
+  playerArt.drawBleedout(context, player, frame);
   drawReticle(time);
   door.update(frame, player, canvas.clientWidth / sceneWidth, hasOpenDialog());
+}
+
+function helpTarget() {
+  const { door } = artwork;
+  if (!player.grounded || !canAct(player) || door.active || player.attack || player.preparingGrenade
+    || !inventoryCase.hidden || hasOpenDialog()) return null;
+  return crew?.nearestDowned(player, door.inside);
+}
+
+function updateHelpPrompt({ cameraX, cameraY }) {
+  const target = helpTarget();
+  helpPrompt.hidden = !target;
+  if (!target) return;
+  const scale = canvas.clientWidth / sceneWidth;
+  const x = (target.player.x - cameraX) * scale;
+  const y = (target.player.y - cameraY - 106) * scale;
+  helpPrompt.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
+}
+
+function startRescue() {
+  const target = helpTarget();
+  if (!target) return false;
+  player.facing = player.targetFacing = Math.sign(target.player.x - player.x) || player.facing;
+  beginHelp(player, false);
+  const helping = player.ability;
+  aimHeld = false;
+  itemHolds.clear();
+  requestFrame();
+  net.help(target.id).then(confirmed => {
+    if (confirmed || player.ability !== helping) return;
+    player.ability = null;
+    requestFrame();
+  });
+  return true;
 }
 
 function resize() {
@@ -584,42 +661,84 @@ function resize() {
 }
 
 function movePlayer(elapsed, attackPressed = false) {
-  steerTowardPointer();
   player.shotRecovery = Math.max(0, player.shotRecovery - elapsed);
+  const { door, elevation } = artwork;
+  const time = net.seconds(performance.now());
+  stepAbilities(player, elapsed);
+  enemies.step(time, elapsed);
+  const radioHeld = voice?.isPttHeld() && !door.active && !hasOpenDialog();
+  const wasUsingRadio = Boolean(player.radio);
+  stepRadio(player, elapsed, radioHeld && Math.abs(player.speed) <= movementPace.backpedal);
+  if (player.radio && !wasUsingRadio) {
+    aimHeld = false;
+    itemHolds.clear();
+  }
+  const climbDirection = Number(held.has("KeyW")) - Number(held.has("KeyS"));
+  if (!door.active && !door.inside && !player.attack && !player.preparingGrenade && canAct(player)) {
+    elevation.attach(player, climbDirection);
+  }
+  if (elevation.stepClimb(player, climbDirection, elapsed)) {
+    player.running = player.crouched = player.flashlight = aimHeld = false;
+    player.direction = 0;
+    setAiming(false);
+    player.specialPose = abilityPose(player, 0);
+    updateStamina(player.survival, false, elapsed);
+    combat.step(elapsed);
+    grenades.step(elapsed);
+    return;
+  }
+  steerTowardPointer();
   const action = player.attack;
   const knife = action?.kind === "knife";
   const throwing = action?.kind === "throw";
   const healing = action?.kind === "heal";
   const planted = knife || throwing;
   const reloading = action?.kind === "reload";
-  const direction = planted || artwork.door.active ? 0 : movementInput();
-  player.crouched = !planted && !healing && !reloading && !artwork.door.active && crouchHeld();
+  const restricted = Boolean(player.ability || player.condition);
+  const direction = planted || door.active || player.ability || (player.condition && player.condition !== "downed") ? 0 : movementInput();
+  player.crouched = !restricted && !planted && !healing && !reloading && !player.radio && !door.active && crouchHeld();
   if (player.crouched && player.preparingGrenade) {
     itemHolds.delete("grenade");
     setGrenadePreparation(null);
   }
   const handsOccupied = planted || healing || reloading || player.preparingGrenade;
-  const aimRequested = aimHeld && !player.crouched;
-  const flashlightRequested = held.has("KeyF") && !aimRequested && !player.crouched && !action
-    && !player.preparingGrenade && !artwork.door.active;
+  const aimRequested = aimHeld && Boolean(player.survival.weapon) && !restricted && !player.crouched && !player.radio;
+  const flashlightRequested = flashlightOn && !aimRequested && !player.crouched && !action
+    && !player.preparingGrenade && !player.radio && !restricted && !door.active;
   const raised = (aimRequested && !planted) || reloading || Boolean(player.preparingGrenade) || flashlightRequested;
   const speedLimit = stancePace(player, raised, player.crouched, elapsed);
-  player.running = Boolean(direction && speedLimit === Infinity && !attackPressed && !action && !player.survival.exhausted
+  player.running = Boolean(direction && speedLimit === Infinity && !attackPressed && !action && !restricted && !player.radio && !radioHeld
+    && !player.survival.exhausted
     && (held.has("ShiftLeft") || held.has("ShiftRight")));
   if (!pointer.known && direction) player.targetFacing = direction;
   const runPace = direction === player.targetFacing ? movementPace.run : movementPace.backpedal;
-  const pace = Math.min(speedLimit, player.running ? runPace : movementPace.walk);
-  if (planted && canAct(player)) {
+  const pace = Math.min(speedLimit, player.condition === "downed" ? 38 : player.running ? runPace : movementPace.walk);
+  if (player.ability?.kind === "roll") {
+    const { age, duration, direction } = player.ability;
+    player.speed = direction * (170 + 145 * Math.sin(Math.PI * age / duration));
+  } else if ((restricted && !direction) || (planted && canAct(player))) {
     player.speed = 0;
   } else {
     updateTravel(player, direction, pace, elapsed);
   }
-  const { door } = artwork;
-  const { x, blocked } = travel(player, elapsed, door.inside);
+  const pickProgress = door.pickProgress;
+  const moved = travel(player, elapsed, door.inside);
+  const x = door.inside || door.active || !elapsed ? moved.x : enemies.collide(player, moved.x, playerRadius);
+  const interrupted = Boolean(action && !player.attack);
+  if (interrupted) characterButton.disabled = false;
+  if (player.ability?.kind === "damage" || player.ability?.kind === "restrained" || player.condition === "downed") {
+    aimHeld = false;
+    if (player.preparingGrenade) setGrenadePreparation(null);
+    itemHolds.clear();
+  }
+  const blocked = moved.blocked || x !== moved.x;
   const distance = Math.abs(x - player.x);
   const stepSide = Math.sign(player.speed);
   player.x = x;
-  if (!door.inside && x >= world.width - playerRadius - 24) completeTraversal();
+  if (!door.inside) {
+    elevation.resolveFloor(player, elapsed);
+    if (x >= world.width - playerRadius - 24) completeTraversal();
+  }
   if (blocked) {
     player.speed = 0;
     if (player.turn) player.turn.speed = 0;
@@ -638,7 +757,7 @@ function movePlayer(elapsed, attackPressed = false) {
   player.runBlend = soften(player.runBlend, Number(player.running), 12, elapsed);
   const stepLength = player.crouched ? 122 : (player.aiming || player.flashlight) ? 142
     : walkStrideLength + player.runBlend * (player.direction === player.facing ? 50 : 25);
-  if (!player.turn && player.grounded && distance > 0) {
+  if (!player.turn && !restricted && player.grounded && distance > 0) {
     const phase = player.gait + distance / stepLength;
     if (Math.floor(phase * 2) > Math.floor(player.gait * 2)) {
       const heavy = player.running && Math.abs(player.speed) > movementPace.walk * 1.15;
@@ -648,11 +767,14 @@ function movePlayer(elapsed, attackPressed = false) {
     player.gait = phase % 1;
   }
 
-  if (action) {
+  if (action && !interrupted) {
     const previous = action.age;
     action.age += elapsed;
     if (previous < action.cue && action.age >= action.cue) {
-      if (knife) playLevelSound("knife");
+      if (knife) {
+        playLevelSound("knife");
+        if (!door.inside && !action.ground) enemies.hitMelee(player, action);
+      }
       if (throwing) grenades.throwGrenade(action.type, artwork.playerArt.itemImage(action.type), action.plan, action.indoors);
       if (healing && consumeItem(player.survival, action.item)) {
         if (action.item.antiviral) player.survival.infection = 0;
@@ -674,6 +796,7 @@ function movePlayer(elapsed, attackPressed = false) {
       characterButton.disabled = false;
     }
   }
+  player.specialPose = pickProgress === null ? abilityPose(player, time) : { track: "lockpick", progress: pickProgress };
   combat.step(elapsed);
   grenades.step(elapsed);
 }
@@ -685,6 +808,7 @@ function syncVoiceState() {
     listenerX: player.x,
     indoors: Boolean(artwork.door.inside),
     doorX: artwork.door.x,
+    radioReady: player.radio?.kind === "radioTalk",
     localRadio: { name: session?.me.name ?? characters[characterIndex].name, character: player.character },
     remotes: crew ? crew.voiceTargets() : [],
   });
@@ -713,7 +837,8 @@ function updateFrame(now) {
   if (!motionPreference.matches || held.size || player.speed || player.turn || player.attack
     || player.aimSlowdown || player.crouchSlowdown || player.shotRecovery || player.survival.stamina < 100
     || combat.active || grenades.active || itemHolds.size || player.aiming || player.flashlight || looking || breathing || artwork.door.active
-    || crew?.active) {
+    || player.radio || player.ability || player.condition === "downed" || player.climb || !player.grounded || crew?.active
+    || (enemies.active && !artwork.door.inside)) {
     previousFrame = now;
     requestFrame();
   } else {
@@ -772,6 +897,7 @@ function attack() {
     player.targetFacing = player.facing;
     player.bodyTurn = null;
     const melee = player.survival.melee;
+    if (!melee) return;
     player.attack = { kind: "knife", age: 0, melee, ground, ...meleeActionFor(melee, ground) };
     player.speed = 0;
     characterButton.disabled = true;
@@ -788,6 +914,7 @@ function attack() {
   player.shotRecovery = shotAccuracyRecovery;
   const indoors = artwork.door.inside;
   combat.fire(muzzle, shot, world.groundY, heading, indoors);
+  if (!indoors) enemies.hitShot(muzzle, shot);
   playLevelSound("fire");
   net.event({ e: "fire", f: player.facing, ox: roundTo(muzzle.x, 1), oy: roundTo(muzzle.y, 1),
     dir: roundTo(shot, 4), hd: roundTo(heading, 4), in: indoors });
@@ -796,7 +923,7 @@ function attack() {
 
 function startReload() {
   const state = player.survival;
-  if (player.attack || player.preparingGrenade || state.loaded === state.capacity || state.reserve === 0) return;
+  if (!state.weapon || player.attack || player.preparingGrenade || state.loaded === state.capacity || state.reserve === 0) return;
   movePlayer(0, true);
   if (player.crouched || !canAct(player)) return;
   player.attack = { kind: "reload", age: 0, ...reloadAction };
@@ -808,6 +935,48 @@ function startReload() {
 function refreshEquipment() {
   inventory.refresh();
   hud.updateEquipment(player.survival);
+}
+
+function syncInventory(snapshot, transfer) {
+  if (snapshot.version <= inventoryVersion) return;
+  const applyDelta = transfer && snapshot.version === inventoryVersion + 1;
+  const current = new Map(player.survival.inventory.map(item => [item.type, item.quantity]));
+  const items = snapshot.items.map(entry => {
+    const delta = entry.type === transfer?.item ? transfer.delta : entry.type === "pistol-ammo" ? transfer?.refundedRounds ?? 0 : 0;
+    const quantity = applyDelta ? Math.min(entry.quantity, (current.get(entry.type) ?? 0) + delta) : entry.quantity;
+    return { ...inventoryCatalog[entry.type], ...entry, quantity };
+  }).filter(item => item.quantity > 0);
+  for (const type of current.keys()) {
+    if (inventoryCatalog[type].firearm && !items.some(item => item.type === type)) player.survival.setMagazineRounds(type, 0);
+  }
+  inventoryVersion = snapshot.version;
+  replaceInventory(player.survival, items);
+  for (const item of items) {
+    if (item.firearm && (!applyDelta || !current.has(item.type))) player.survival.setMagazineRounds(item.type, item.rounds ?? 0);
+  }
+  inventory.setItems(items, player.character);
+  refreshEquipment();
+  if (transfer) {
+    const item = inventoryCatalog[transfer.item].name;
+    toast(transfer.delta > 0 ? `${transfer.name} enviou ${item}.` : `${item} enviado para ${transfer.name}.`);
+  }
+  requestFrame();
+}
+
+function sendInventoryItem(target, item) {
+  if (!canAct(player) || artwork.door.active || player.attack || player.preparingGrenade
+    || !player.survival.inventory.includes(item) || item.quantity <= 0) return false;
+  player.inventoryTransfer = true;
+  const version = inventoryVersion;
+  net.transfer(target, item.type, version).then(sent => {
+    if (!sent) toast("O envio não pôde ser concluído.");
+  }).catch(error => {
+    if (inventoryVersion === version) toast(error.message);
+  }).finally(() => {
+    player.inventoryTransfer = false;
+    requestFrame();
+  });
+  return true;
 }
 
 function setGrenadePreparation(type, now = performance.now()) {
@@ -917,11 +1086,17 @@ function setCharacter() {
   const { id, name, role } = characters[characterIndex];
   player.character = id;
   player.survival = createSurvivalState(id, session?.rooms.room?.code);
+  inventoryVersion = 0;
   player.gait = .24;
   player.attack = null;
   player.shotRecovery = 0;
   player.flashlight = false;
-  held.delete("KeyF");
+  flashlightOn = false;
+  player.radio = null;
+  player.climb = null;
+  player.ability = player.condition = null;
+  player.invulnerable = 0;
+  player.bleedout = 0;
   combat.clear();
   grenades.clear();
   inventory.setItems(player.survival.inventory, id);
@@ -933,6 +1108,9 @@ function setCharacter() {
 
 function bindControls() {
   const { door } = artwork;
+  helpPrompt.addEventListener("click", () => {
+    if (startRescue()) canvas.focus({ preventScroll: true });
+  });
   characterButton.addEventListener("click", () => {
     if (door.active || !canAct(player) || player.preparingGrenade || (player.attack && player.attack.kind !== "fire")) return;
     characterIndex = (characterIndex + 1) % characters.length;
@@ -962,18 +1140,36 @@ function bindControls() {
   }
   window.addEventListener("keydown", (event) => {
     const { code } = event;
-    if (hasOpenDialog() || event.isComposing || event.metaKey || event.altKey) return;
+    if (hasOpenDialog() || event.isComposing || event.metaKey) return;
+    if (code === "AltLeft" || code === "AltRight") {
+      event.preventDefault();
+      if (!event.repeat && !door.active && !player.attack && !player.preparingGrenade && player.grounded
+        && canAct(player) && !inventory.inUse(event.target)) {
+        beginRoll(player, movementInput() || player.facing);
+        aimHeld = false;
+        itemHolds.clear();
+        requestFrame();
+      }
+      return;
+    }
+    if (event.altKey) return;
     if (inventory.dismissMenuKey(event)) return;
     if (inventory.rotateKey(event)) {
       event.stopPropagation();
       return;
     }
-    if (door.active && (code === "Space" || code === "Escape" || code === "KeyE")) {
+    if (door.active && (code === "Space" || code === "Escape" || code === "KeyE" || code === "Tab")) {
       event.preventDefault();
       if (!event.repeat) {
-        if (code === "Space") door.strike();
+        if (code === "Tab") door.moveFocus(event.shiftKey);
+        else if (code === "Space" && !event.target?.closest?.(".lock-cancel")) door.strike();
         else door.close();
       }
+      requestFrame();
+      return;
+    }
+    if (code === "KeyE" && !event.repeat && (escapeGrapple(player) || startRescue())) {
+      event.preventDefault();
       requestFrame();
       return;
     }
@@ -988,10 +1184,10 @@ function bindControls() {
       if (!event.repeat) toggleInventory();
       return;
     }
-    if (door.active) return;
+    if (door.active || ((player.radio || player.climb) && !movementKeys.has(code))) return;
     if (code === "KeyF") {
       if (!event.repeat && artwork.playerArt.supportsFlashlight(player)) {
-        held.add(code);
+        flashlightOn = !flashlightOn;
         requestFrame();
       }
       return;
@@ -1072,7 +1268,7 @@ function bindControls() {
   });
   // Mouse events report each individual press even when both buttons are held at once.
   canvas.addEventListener("mousedown", (event) => {
-    if (door.active || hasOpenDialog() || (event.button !== 0 && event.button !== 2)) return;
+    if (door.active || player.radio || player.climb || hasOpenDialog() || (event.button !== 0 && event.button !== 2)) return;
     canvas.focus({ preventScroll: true });
     trackPointer(event);
     advanceItemHolds(performance.now());
@@ -1107,6 +1303,7 @@ function bindControls() {
   window.addEventListener("pointercancel", resetInput);
   document.getElementById("level").addEventListener("contextmenu", event => event.preventDefault());
   window.addEventListener("blur", resetInput);
+  voice?.events.addEventListener("change", requestFrame);
   motionPreference.addEventListener("change", requestFrame);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
@@ -1191,22 +1388,35 @@ async function start(scene, loadImage) {
       canvas.focus({ preventScroll: true });
       requestFrame();
     },
-    (inside, x) => {
+    (inside, x, movieTransition) => {
       player.x = inside ? x - 30 : x - 42;
+      player.y = world.groundY;
       updateLevelRain(inside, player.x, x);
-      if (!motionPreference.matches) {
+      if (!movieTransition && !motionPreference.matches) {
         canvas.animate([{ opacity: .12 }, { opacity: 1 }], { duration: 390, easing: "ease-out" });
       }
     },
-    () => {
+    x => {
       if (hasOpenDialog() || player.attack || player.preparingGrenade || !canAct(player)) return false;
+      if (!inventoryCase.hidden) toggleInventory();
       resetInput();
+      player.facing = player.targetFacing = Math.sign(x - player.x) || player.facing;
       requestFrame();
       return true;
-    }, { onUnlock: () => net.world("door.front.unlocked") });
+    }, {
+      onUnlock: () => net.world("door.front.unlocked"),
+      hasPick: () => player.survival.inventory.some(item => item.type === "gazua" && item.quantity > 0),
+      breakPick: () => {
+        const item = player.survival.inventory.find(item => item.type === "gazua" && item.quantity > 0);
+        if (item) {
+          consumeItem(player.survival, item);
+          refreshEquipment();
+        }
+      },
+    });
   artwork = { far: farNight, near: nearNight, nearAnimation: wind.create(nearNight, "near"), sprites,
     gameplay: gameplay.toReversed(), dividers, lighting, weather: createLevelWeather(), sky: createLevelSky(farNight), playerArt,
-    door, signs };
+    door, signs, elevation: createLevelElevation(gameplayParts, world.groundY) };
   levelScene = scene;
   travel = createTravelBody(scene, world, playerRadius, door);
   const observer = new ResizeObserver(resize);
@@ -1223,6 +1433,7 @@ async function start(scene, loadImage) {
     if (persisted) scene.game.pause();
     else {
       observer.disconnect();
+      voice?.events.removeEventListener("change", requestFrame);
       radioHud.destroy();
       scene.game.destroy(false);
     }

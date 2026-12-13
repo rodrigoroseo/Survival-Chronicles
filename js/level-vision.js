@@ -19,12 +19,12 @@ export function sampleExposure(x, y, lights, ambient) {
   return 1 - darkness;
 }
 
-export function visionCone(x, y, heading, light) {
-  const reach = mix(360, 1125, light);
+export function visionCone(x, y, heading, light, flashlight = false) {
+  const reach = mix(360, 1125, light) + (flashlight ? 275 : 0);
   return {
     x, y, forwardX: Math.cos(heading), forwardY: Math.sin(heading),
     reach, reachSquared: reach ** 2, innerRangeSquared: (reach * .78) ** 2,
-    opening: 16, slope: mix(.49, 1.06, light), shadow: mix(.65, .50, light),
+    opening: 16, slope: mix(.49, 1.06, light) + (flashlight ? .18 : 0), shadow: mix(.65, .50, light),
   };
 }
 

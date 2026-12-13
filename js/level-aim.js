@@ -5,6 +5,7 @@ const wrap = angle => ((angle + Math.PI) % turn + turn) % turn - Math.PI;
 export const aimDrawTime = .12;
 export const shotAccuracyRecovery = .8;
 export const shortAimLimits = { up: -Math.PI / 2, down: 5 * Math.PI / 12 };
+export const flashlightAimLimits = { up: shortAimLimits.up, down: Math.PI / 4 };
 export const headingDifference = (current, target) => wrap(target - current);
 export const worldAimHeading = (tilt, facing) => facing > 0 ? tilt : Math.PI - tilt;
 export const localAimTilt = (heading, facing) => Math.atan2(Math.sin(heading), Math.cos(heading) * facing);

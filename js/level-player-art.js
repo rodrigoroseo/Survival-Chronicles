@@ -8,6 +8,8 @@ import crowbarImage from "../src/inv/sprites/crowbar.png";
 import shovelImage from "../src/inv/sprites/shovel.png";
 import { localAimTilt, worldAimHeading } from "./level-aim.js";
 import { inventoryCatalog, isUsableItem, startingKits } from "../shared/starting-kit.js";
+import { LEVEL_BASE_Y, LEVEL_BLEEDOUT_SECONDS } from "../shared/level-net.js";
+import { elevationScale } from "./level-elevation.js";
 import { itemSprite } from "./item-sprites.js";
 import { danteAnimationSources, loadDanteAnimator } from "./dante-animation.js";
 import { groundMeleeAction } from "./dante-sprite-frames.js";
@@ -22,7 +24,7 @@ export const reloadAction = { duration: 1.1 };
 export function meleeActionFor(melee, ground) {
   const action = ground ? groundMeleeAction : knifeAction;
   if (inventoryCatalog[melee]?.meleeHands !== 2) return action;
-  const timeScale = 1.35;
+  const timeScale = ground ? 1.35 : 1.49;
   return { duration: action.duration * timeScale, cue: action.cue * timeScale };
 }
 
@@ -41,8 +43,10 @@ const bones = [
 ];
 const layers = [8, 9, 6, 7, 4, 5, 1, 0, 2, 3];
 const legs = [[10, 11, 12], [13, 14, 15]];
-const bodyScale = .72;
+const baseBodyScale = .72;
+const bodyScale = player => baseBodyScale * elevationScale(player.y, LEVEL_BASE_Y);
 const sole = 178;
+const lowLegacyPoses = new Set(["downed", "crawl", "helping", "helped", "dying", "rollForward", "rollBackward", "lockpick"]);
 const tau = 2 * Math.PI;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const meleeArt = {
@@ -107,7 +111,7 @@ function poseFor(player) {
   if (player.attack?.kind === "throw") {
     return player.attack.travel ? "walk" : "idle";
   }
-  if (player.crouched) return "crouch";
+  if (player.crouched || lowLegacyPoses.has(player.specialPose?.track)) return "crouch";
   if (player.attack?.kind === "fire" && player.attack.age < .11) return "fire";
   if (player.aiming) return "aim";
   if (player.turn) return "walk";
@@ -258,7 +262,7 @@ function rig(player, time, reduced) {
   const shot = action?.kind === "fire" ? action : null;
   const recoil = shot ? Math.max(0, 1 - shot.age / .19) ** 2 : 0;
   const sidearm = player.character !== "marcos";
-  const raised = !handAction && (pose === "aim" || pose === "fire" || pose === "crouch");
+  const raised = !player.specialPose && !handAction && (pose === "aim" || pose === "fire" || pose === "crouch");
   const heading = player.aiming ? player.weaponHeading : shot?.heading;
   const aiming = raised && heading !== undefined ? localAimTilt(heading, player.facing) : 0;
   const breath = reduced ? 0 : Math.sin(time * 3.1) * 1.05;
@@ -326,7 +330,7 @@ function rig(player, time, reduced) {
   const pitch = player.headPitch ?? 0;
   joints[0] = rotate(joints[0], joints[1], pitch);
 
-  const intact = reduced && !knife && !turn && !heldItem && !handAction
+  const intact = reduced && !player.specialPose && !knife && !turn && !heldItem && !handAction
     && action?.kind !== "heal" && Math.abs(pitch) < .013 && Math.abs(aiming) < .013 && recoil === 0;
   return { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming, reload };
 }
@@ -398,6 +402,39 @@ function paintSkid(ctx, x, y, turn) {
   ctx.restore();
 }
 
+function paintBleedout(ctx, x, y, seconds, frame) {
+  const remaining = clamp(seconds, 0, LEVEL_BLEEDOUT_SECONDS);
+  const urgency = 1 - remaining / LEVEL_BLEEDOUT_SECONDS;
+  const pulse = frame.reduceMotion ? .65 : .62 + .38 * Math.sin(frame.time * (4 + urgency * 7));
+  ctx.save();
+  ctx.translate(x, y);
+  const glow = ctx.createRadialGradient(0, 14, 2, 0, 14, 47);
+  glow.addColorStop(0, `rgba(255,59,31,${.15 + pulse * .25})`);
+  glow.addColorStop(.44, `rgba(190,25,18,${.10 + pulse * .17})`);
+  glow.addColorStop(1, "transparent");
+  ctx.globalCompositeOperation = "screen";
+  ctx.fillStyle = glow;
+  ctx.fillRect(-47, -33, 94, 94);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = "#230806e0";
+  ctx.beginPath();
+  ctx.arc(0, 0, 16, 0, tau);
+  ctx.stroke();
+  ctx.strokeStyle = "#f75a48";
+  ctx.shadowColor = "#ff3927";
+  ctx.shadowBlur = 4 + pulse * 8;
+  ctx.beginPath();
+  ctx.arc(0, 0, 16, -Math.PI / 2, -Math.PI / 2 + tau * remaining / LEVEL_BLEEDOUT_SECONDS);
+  ctx.stroke();
+  ctx.fillStyle = "#ffb29c";
+  ctx.font = "bold 15px Georgia, serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(Math.ceil(remaining), 0, .5);
+  ctx.restore();
+}
+
 export async function createLevelPlayer(loadImage) {
   const [melee, wearables, sheets, danteFrames] = await Promise.all([
     Promise.all(Object.entries(meleeArt).map(async ([id, gear]) => [id, { ...gear, image: await loadImage(gear.src) }])),
@@ -424,7 +461,8 @@ export async function createLevelPlayer(loadImage) {
   }
 
   function worldPoint(player, [x, y], facing = player.facing) {
-    return { x: player.x + x * facing * bodyScale, y: player.y + y * bodyScale };
+    const scale = bodyScale(player);
+    return { x: player.x + x * facing * scale, y: player.y + y * scale };
   }
 
   function shortGunPose(pose) {
@@ -454,10 +492,7 @@ export async function createLevelPlayer(loadImage) {
       if (barrel) return worldPoint(player, barrel);
     }
     const { joints, center } = rig(player, time, reduced);
-    return {
-      x: player.x + (joints[16][0] - center) * player.facing * bodyScale,
-      y: player.y + (joints[16][1] - sole) * bodyScale,
-    };
+    return worldPoint(player, [joints[16][0] - center, joints[16][1] - sole]);
   }
 
   function eyes(player, time, reduced) {
@@ -466,10 +501,7 @@ export async function createLevelPlayer(loadImage) {
     const { joints, center } = rig(player, time, reduced);
     const [crownX, crownY] = joints[0];
     const [neckX, neckY] = joints[1];
-    return {
-      x: player.x + ((crownX * .57 + neckX * .43 - center) * bodyScale + 3) * player.facing,
-      y: player.y + (crownY * .57 + neckY * .43 - sole) * bodyScale,
-    };
+    return worldPoint(player, [crownX * .57 + neckX * .43 - center + 3 / baseBodyScale, crownY * .57 + neckY * .43 - sole]);
   }
 
   function flashlightBeam(player, time, reduced) {
@@ -490,10 +522,7 @@ export async function createLevelPlayer(loadImage) {
       if (grip) return worldPoint(player, grip, facing);
     }
     const { joints, center } = rig(throwing, 0, false);
-    return {
-      x: player.x + (joints[6][0] - center) * facing * bodyScale,
-      y: player.y + (joints[6][1] - sole - 6) * bodyScale,
-    };
+    return worldPoint(player, [joints[6][0] - center, joints[6][1] - sole - 6], facing);
   }
 
   function paintShortGun(gun, center, top, bottom, recoil = 0) {
@@ -565,11 +594,13 @@ export async function createLevelPlayer(loadImage) {
     }
   }
 
-  function draw(ctx, player, frame, lights) {
+  function draw(ctx, player, frame, lights, showTimer = true) {
     const x = player.x - frame.cameraX;
     const y = player.y - frame.cameraY;
-    const altitude = Math.max(0, frame.groundTop - y);
-    if (player.turn?.kind === "skid" && !frame.reduceMotion) paintSkid(ctx, x, frame.groundTop, player.turn);
+    const scale = bodyScale(player);
+    const floorY = player.grounded || player.specialPose?.track === "stairs" ? y : frame.groundTop;
+    const altitude = Math.max(0, floorY - y);
+    if (player.turn?.kind === "skid" && !frame.reduceMotion) paintSkid(ctx, x, floorY, player.turn);
     let warmth = 0;
     let lightSide = 0;
     for (const light of lights) {
@@ -582,7 +613,7 @@ export async function createLevelPlayer(loadImage) {
       }
     }
     ctx.save();
-    ctx.translate(x - lightSide * player.facing * 10 * warmth, frame.groundTop + 1);
+    ctx.translate(x - lightSide * player.facing * 10 * warmth, floorY + 1);
     ctx.scale(1, .22);
     const spread = 35 + altitude * .09;
     const shadow = ctx.createRadialGradient(0, 0, 3, 0, 0, spread);
@@ -599,7 +630,7 @@ export async function createLevelPlayer(loadImage) {
     paint.clearRect(0, 0, buffer.width, buffer.height);
     paint.save();
     paint.translate(marginX, marginY);
-    if (drawnFrame) paintDanteFrame(drawnFrame, center, player, sole + (frame.groundTop - y) / bodyScale);
+    if (drawnFrame) paintDanteFrame(drawnFrame, center, player, sole + (floorY - y) / scale);
     else drawLegacy(player, frame, legacy);
     paint.restore();
 
@@ -618,9 +649,17 @@ export async function createLevelPlayer(loadImage) {
 
     ctx.save();
     ctx.translate(x, y);
-    ctx.scale(player.facing * bodyScale, bodyScale);
+    ctx.scale(player.facing * scale, scale);
+    if (legacy && player.specialPose?.track === "dying") ctx.scale(1.12, 1 - player.specialPose.progress * .67);
     ctx.drawImage(buffer, -center - marginX, -sole - marginY);
     ctx.restore();
+    if (showTimer) drawBleedout(ctx, player, frame);
+  }
+
+  function drawBleedout(ctx, player, frame) {
+    if (player.condition !== "downed") return;
+    const eye = eyes(player, frame.time, frame.reduceMotion);
+    paintBleedout(ctx, player.x - frame.cameraX, eye.y - frame.cameraY - 35, player.bleedout, frame);
   }
 
   function drawLegacy(player, frame, legacy) {
@@ -666,7 +705,7 @@ export async function createLevelPlayer(loadImage) {
     }
   }
 
-  return { draw, muzzle, eyes, grenadeRelease, flashlightBeam, itemImage: type => items[type],
+  return { draw, drawBleedout, muzzle, eyes, grenadeRelease, flashlightBeam, itemImage: type => items[type],
     supportsShortAim: player => player.character === "dante" && Boolean(danteFrames?.supportsShortAim(player)),
     supportsFlashlight: player => player.character === "dante" && Boolean(danteFrames?.supportsFlashlight),
     supportsGroundMelee: player => player.character === "dante" && Boolean(danteFrames?.supportsGroundMelee) };

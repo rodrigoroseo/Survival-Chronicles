@@ -12,11 +12,12 @@ import healingSheet from "../src/levels/sprite-sheets/dante/dante-healing.png";
 import reloadSheet from "../src/levels/sprite-sheets/dante/dante-reload.png";
 import groundMeleeSheet from "../src/levels/sprite-sheets/dante/dante-finish-ground.png";
 import shortGunSheet from "../src/levels/sprite-sheets/dante/dante-gun-short.png";
-import walkingLegsSheet from "../src/levels/sprite-sheets/dante/dante-legs-walk-2.png";
+import walkingLegsSheet from "../src/levels/sprite-sheets/dante/dante-legs-walk.png";
 import flashlightSheet from "../src/levels/sprite-sheets/dante/dante-flashlight.png";
 import { inventoryCatalog } from "../shared/starting-kit.js";
-import { localAimTilt, shortAimLimits } from "./level-aim.js";
+import { flashlightAimLimits, localAimTilt, shortAimLimits } from "./level-aim.js";
 import { movementPace, walkStrideLength } from "./level-motion.js";
+import { danteExtraSheets } from "./dante-extra-frames.js";
 import {
   danteArmedWalkLegs, danteArmedWalkWaists, danteFlashlightFrames, danteFrameSheets, danteMotionSheets, danteShortAimFrames,
 } from "./dante-sprite-frames.js";
@@ -24,7 +25,8 @@ import {
 const baseSources = [sheetOne, sheetTwo];
 const motionSources = [idleSheet, walkSheet, runSheet, crouchIdleSheet, crouchWalkSheet, skidSheet, meleeSheet,
   throwSheet, healingSheet, reloadSheet, groundMeleeSheet];
-const optionalSources = [...motionSources, shortGunSheet, walkingLegsSheet, flashlightSheet];
+const optionalSources = [...motionSources, shortGunSheet, walkingLegsSheet, flashlightSheet,
+  ...danteExtraSheets.map(({ source }) => source)];
 export const danteAnimationSources = [...baseSources, ...optionalSources];
 const crouchedSheetTwo = new Set(["kneel", "kneelRecover"]);
 
@@ -132,7 +134,7 @@ function isolateSilhouette({ data, width, height }) {
   }
 }
 
-function softenDarkOutlines({ data, width, height }) {
+function softenDarkOutlines({ data, width, height }, highlightGain = 1) {
   const source = data.slice();
   const row = width * 4;
   for (let y = 2; y < height - 2; y++) {
@@ -144,16 +146,17 @@ function softenDarkOutlines({ data, width, height }) {
       const shadow = 1 - clamp((luminance - 16) / 50, 0, 1);
       const edge = 1 - Math.min(source[i - 8 + 3], source[i + 8 + 3], source[i - 2 * row + 3], source[i + 2 * row + 3]) / 255;
       const lift = (11 + 21 * edge) * shadow;
-      data[i] += lift * 1.1;
-      data[i + 1] += lift;
-      data[i + 2] += lift * .94;
+      const gain = 1 + (highlightGain - 1) * clamp((luminance - 38) / 84, 0, 1);
+      data[i] = source[i] * gain + lift * 1.1;
+      data[i + 1] = source[i + 1] * gain + lift;
+      data[i + 2] = source[i + 2] * gain + lift * .94;
       data[i + 3] = alpha * (1 - .23 * edge * shadow);
     }
   }
 }
 
 function compileFrame(sheet, [bounds, anchor, eye, hand, muzzle], scale,
-  { matte, isolated, softenShadows, lift, melee, shoulder } = {}) {
+  { matte, isolated, softenShadows, highlightGain, lift, melee, shoulder } = {}) {
   const [left, top, right, bottom] = bounds;
   const margin = 4;
   const image = document.createElement("canvas");
@@ -176,7 +179,7 @@ function compileFrame(sheet, [bounds, anchor, eye, hand, muzzle], scale,
     }
   }
   if (isolated) isolateSilhouette(pixels);
-  if (softenShadows) softenDarkOutlines(pixels);
+  if (softenShadows) softenDarkOutlines(pixels, highlightGain);
   context.putImageData(pixels, 0, 0);
   const frameTop = (top - margin - bottom - 1) * scale;
   const firstVisiblePixel = pixels.data.findIndex((alpha, index) => index % 4 === 3 && alpha >= 128);
@@ -401,17 +404,35 @@ export function createDanteAnimator(sheets) {
     }
   }
   const supportsGroundMelee = Boolean(availableTracks.groundMeleeOneHand && availableTracks.groundMeleeTwoHands);
+  const extraPoses = {};
+  for (const [index, { scale, highlightGain, tracks: sheetTracks }] of danteExtraSheets.entries()) {
+    const sheet = sheets[aimSheetIndex + 3 + index];
+    if (!sheet) continue;
+    for (const [track, boundsList] of Object.entries(sheetTracks)) {
+      extraPoses[track] = boundsList.map(bounds => {
+        const [left, top, right, bottom] = bounds;
+        const center = (left + right) / 2;
+        const layout = [bounds, center, [center, top + (bottom - top) * .13]];
+        const frame = compileFrame(sheet, layout, scale, { isolated: true, softenShadows: true, highlightGain });
+        if (!walkingLegs || !track.startsWith("radio")) return { frame };
+        const belt = top + (bottom - top) * .47;
+        return { frame, ...registerWalkingTorso(frame, layout, [[center - 7, belt], [[left, belt + 9], [right + 1, belt + 7]]]) };
+      });
+    }
+  }
   const idleCycle = availableCycles.idle;
   const idleEyeY = idleCycle.reduce((sum, name) => sum + frames[name].eye[1], 0) / idleCycle.length;
   const idleHeadY = Math.max(...idleCycle.map(name => frames[name].visibleTop)) + idleBreath;
   function compileAimSheet(sheet, layouts, scale, waists) {
     if (!sheet) return null;
-    return layouts.map(([degrees, layout, shoulder, glove, waist]) => {
+    return layouts.map(([degrees, layout, shoulder, glove, waist, headTop]) => {
       const tilt = degrees * Math.PI / 180;
-      const frame = compileFrame(sheet, layout, scale, { isolated: true, shoulder });
       const [bounds, anchor] = layout;
       const ground = bounds[3] + 1;
-      frame.glove = [(glove[0] - anchor) * scale, (glove[1] - ground) * scale, (glove[2] - ground) * scale];
+      const frameScale = headTop === undefined ? scale : -idleHeadY / (ground - headTop);
+      const frame = compileFrame(sheet, layout, frameScale, { isolated: true, shoulder });
+      if (headTop !== undefined) frame.headTop = (headTop - ground) * frameScale;
+      frame.glove = [(glove[0] - anchor) * frameScale, (glove[1] - ground) * frameScale, (glove[2] - ground) * frameScale];
       const [handX, handY] = frame.hand;
       // A referência do cano gira com os pixels do punho.
       frame.handForward = [handX + 3 * Math.cos(tilt), handY + 3 * Math.sin(tilt)];
@@ -420,7 +441,9 @@ export function createDanteAnimator(sheets) {
     });
   }
   const standingShortAim = compileAimSheet(sheets[aimSheetIndex], danteShortAimFrames, .68, danteArmedWalkWaists);
-  const flashlightAim = compileAimSheet(sheets[aimSheetIndex + 2], danteFlashlightFrames, .42);
+  const flashlightHeadTops = [208, 207, 210, 211, 219, 219, 221, 220, 222, 223, 222, 218];
+  const flashlightAim = compileAimSheet(sheets[aimSheetIndex + 2],
+    danteFlashlightFrames.map((layout, index) => [...layout, flashlightHeadTops[index]]), .42);
   const walkingAimWaistY = standingShortAim?.find(({ tilt }) => tilt === 0)?.waist?.[1];
 
   function shortAimFor(player, weapon = player.survival?.weapon ?? "usp-s") {
@@ -446,7 +469,7 @@ export function createDanteAnimator(sheets) {
     const strideHeight = -legWaistY + 3.8 + sway ** 2 * 2.4;
     if (headY !== undefined) {
       // A escala vertical compensa a diferença entre os recortes e a altura da passada.
-      const torsoHeight = registration.waist[1] - registration.torso.visibleTop;
+      const torsoHeight = registration.waist[1] - (registration.torso.headTop ?? registration.torso.visibleTop);
       const hipY = pose.shiftY + waistOverlap - strideHeight;
       pose = { ...pose, angle: 0, scaleY: (hipY - headY) / torsoHeight };
     }
@@ -454,7 +477,7 @@ export function createDanteAnimator(sheets) {
   }
 
   function selectAim(poses, targetTilt, action, weapon, gait, reduced) {
-    const lowestTilt = shortAimLimits.up, highestTilt = shortAimLimits.down;
+    const { up: lowestTilt, down: highestTilt } = weapon ? shortAimLimits : flashlightAimLimits;
     const heading = clamp(targetTilt, lowestTilt, highestTilt);
     const sway = gait !== null && !reduced ? Math.sin(gait * TAU) : 0;
     const tilt = clamp(heading - sway * .018, lowestTilt, highestTilt);
@@ -489,7 +512,8 @@ export function createDanteAnimator(sheets) {
     else pose.flashlightTilt = heading;
     if (gait === null) return pose;
     const legWaistY = weapon ? selected.waist[1] : walkingAimWaistY;
-    return walkingPose({ ...pose, angle: weapon ? heading - tilt + lean : 0 }, selected, gait, sway, legWaistY);
+    return walkingPose({ ...pose, angle: weapon ? heading - tilt + lean : 0 }, selected, gait, sway,
+      legWaistY, weapon ? undefined : idleHeadY);
   }
 
   function standingActionPose(pose, registration, gait, reduced) {
@@ -508,6 +532,16 @@ export function createDanteAnimator(sheets) {
     const action = skid ? null : player.attack;
     const moving = isMoving(player);
     const backwards = moving && player.direction !== player.facing;
+    const special = player.specialPose;
+    const extra = extraPoses[special?.track];
+    if (extra) {
+      const registration = extra[Math.min(extra.length - 1, Math.floor(clamp(special.progress, 0, 1) * extra.length))];
+      const pose = { frame: registration.frame, shiftX: 0, shiftY: 0, angle: 0, track: special.track };
+      if (!moving || !registration.torso) return pose;
+      const gait = phaseOf(player.gait * (backwards ? -1 : 1));
+      const sway = reduced ? 0 : Math.sin(gait * TAU);
+      return walkingPose(pose, registration, gait, sway, walkingAimWaistY, idleHeadY);
+    }
     const preparingGrenade = !player.crouched && player.preparingGrenade;
     const grenadeReady = availableTracks.grenadeReady && (!moving || walkingLegs);
     const healing = action?.kind === "heal";

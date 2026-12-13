@@ -59,14 +59,14 @@ export function createLevelHud(element) {
       meter.number.textContent = meter.key === "infection" ? `${value}%` : String(value);
     }
 
-    const signature = `${state.loaded}/${state.reserve}/${reloading}`;
+    const signature = `${state.weapon}/${state.loaded}/${state.reserve}/${reloading}`;
     if (signature === previousAmmo) return;
     previousAmmo = signature;
     rounds.textContent = state.loaded;
     reserve.textContent = state.reserve;
     ammo.setAttribute("aria-label", `Munição: ${state.loaded} no carregador, ${state.reserve} em reserva`);
     ammo.dataset.low = state.loaded <= 3;
-    reloadState.hidden = !reloading && state.loaded !== 0;
+    reloadState.hidden = !state.weapon || (!reloading && state.loaded !== 0);
     reloadState.textContent = reloading ? "Recarregando…" : state.reserve > 0 ? "Carregador vazio" : "Sem munição";
     element.classList.toggle("is-reloading", reloading);
   }
@@ -78,8 +78,10 @@ export function createLevelHud(element) {
     const extra = state.inventory.find(item => item.type === kit.extra && item.quantity > 0);
     const grenadesInReserve = state.inventory.reduce((total, item) => total
       + (item.slot === "grenade" && item.type !== grenade?.type ? item.quantity : 0), 0);
-    weapon.textContent = inventoryCatalog[state.weapon].name;
-    weaponArt.src = itemSprite(state.weapon);
+    weapon.textContent = inventoryCatalog[state.weapon]?.name ?? "Sem arma";
+    weaponArt.hidden = !state.weapon;
+    if (state.weapon) weaponArt.src = itemSprite(state.weapon);
+    else weaponArt.removeAttribute("src");
     setSlot("grenade", grenade?.type, grenade?.quantity ?? 0, grenadesInReserve);
     setSlot("herb", herb?.type, herb?.quantity ?? 0);
     setSlot("melee", state.melee, 1);

@@ -16,6 +16,7 @@ export const inventoryCatalog = {
   "antiviral-serum": { name: "Soro antiviral", width: 1, height: 2, antiviral: true, useAnimation: "apply" },
   "test-healing-spray": { name: "Spray curativo (teste)", width: 1, height: 2, healing: 15, useAnimation: "apply" },
   "test-syringe": { name: "Seringa de cura (teste)", width: 1, height: 2, healing: 25, useAnimation: "apply" },
+  gazua: { name: "Gazua", width: 1, height: 1 },
 };
 
 export const equipmentSlot = item => item.firearm ? "weapon" : item.slot;
@@ -35,8 +36,8 @@ const danteTestItems = ["shovel", "test-healing-spray", "test-syringe"];
 
 export function createStartingItems(character) {
   const { weapon, ammo, herb, melee, grenades, extra } = startingKits[character];
-  const items = [weapon, "pistol-ammo", melee, herb, ...grenades];
+  const items = [weapon, "pistol-ammo", melee, herb, ...grenades, "gazua"];
   if (extra) items.push(extra);
   if (character === "dante") items.push(...danteTestItems);
-  return items.map(type => ({ type, quantity: type === "pistol-ammo" ? ammo : 1, ...inventoryCatalog[type] }));
+  return items.map(type => ({ type, quantity: type === "pistol-ammo" ? ammo : type === "gazua" ? 3 : 1, ...inventoryCatalog[type] }));
 }

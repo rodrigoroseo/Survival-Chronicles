@@ -2,8 +2,8 @@ import { soften } from "./level-aim.js";
 
 export const movementPace = { run: 388, backpedal: 238, walk: 154, aim: 112, crouch: 70 };
 export const walkStrideLength = 158;
-const skidBrakeDuration = .42;
-const skidDuration = .56;
+const skidBrakeDuration = .51;
+const skidDuration = .68;
 
 export function stancePace(player, aiming, crouched, delta) {
   player.aimSlowdown = aiming ? .28 : Math.max(0, player.aimSlowdown - delta);
@@ -14,7 +14,7 @@ export function stancePace(player, aiming, crouched, delta) {
 }
 
 export function canAct(player) {
-  return player.turn?.kind !== "skid";
+  return player.turn?.kind !== "skid" && !player.radio && !player.climb && !player.ability && !player.condition && !player.inventoryTransfer;
 }
 
 export function updateTravel(player, direction, pace, delta) {

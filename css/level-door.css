@@ -19,7 +19,9 @@
   white-space: nowrap;
   cursor: var(--cursor-pointer);
 }
-.level-door-prompt:hover { border-color: #f6ca87; color: #ffe6c2; }
+.level-door-prompt:hover:not(:disabled) { border-color: #f6ca87; color: #ffe6c2; }
+.level-door-prompt:disabled { opacity: .65; cursor: var(--cursor-disabled); }
+.level-help-prompt { z-index: 3; border-color: #dc796a; box-shadow: 0 0 1rem #c139283b, 0 3px 12px #050407; }
 .level-door-prompt kbd, .level-lock kbd {
   display: inline-block;
   padding: .08rem .25rem;
@@ -29,87 +31,120 @@
 }
 
 .level-lock {
+  --lock-key-height: 1.7rem;
+  --lock-edge: #563923;
+  --lock-light: #bc773533;
   box-sizing: border-box;
-  width: min(14rem, calc(100vw - 1rem));
-  padding: .7rem .9rem .65rem;
-  border: 1px solid #8d7154;
-  background:
-    radial-gradient(ellipse at 48% 47%, #5b3b263e, transparent 67%),
-    linear-gradient(143deg, #29201dba, #131115ef 60%),
-    url("../src/title-button-join.png") 52% 48% / cover;
-  box-shadow: inset 0 0 0 3px #0e0c10cf, 0 .8rem 1.8rem #07040ae6;
-  animation: lock-arrive .24s ease-out both;
+  width: min(15rem, 62vw, calc((100dvh - var(--lock-key-height) - 1rem) * 1.3333));
+  isolation: isolate;
+  animation: lock-arrive .22s ease-out both;
 }
-.level-lock::before {
-  position: absolute;
-  inset: 3px;
-  border: 1px solid #a9875b4a;
-  pointer-events: none;
-  content: "";
+
+.level-lock:focus { outline: none; }
+.level-lock:is([data-state=jammed], [data-state=broken]) {
+  --lock-edge: #884337;
+  --lock-light: #dc3b244a;
 }
-.level-lock::after {
-  position: absolute;
-  inset: 5px;
-  background:
-    radial-gradient(circle, #a7845d 0 1px, #34261c 1px 2px, transparent 2px) left top / 7px 7px no-repeat,
-    radial-gradient(circle, #a7845d 0 1px, #34261c 1px 2px, transparent 2px) right bottom / 7px 7px no-repeat;
-  pointer-events: none;
-  content: "";
+
+.level-lock:is([data-state=set], [data-state=opened]) {
+  --lock-edge: #987043;
+  --lock-light: #ffac575c;
 }
-.level-lock header, .level-lock footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-.level-lock h2 { margin: 0; font-size: 1rem; letter-spacing: .04em; font-weight: 500; }
-#level-lock-pins {
-  display: flex;
-  gap: .34rem;
-}
-#level-lock-pins i {
-  width: .32rem;
-  height: .32rem;
-  transform: rotate(45deg);
-  border: 1px solid #866c55;
-  background: #171216;
-}
-#level-lock-pins i.is-set {
-  background: #f6bf73;
-  box-shadow: 0 0 .44rem #f1ad5a9c;
-}
-.lock-mechanism {
+
+.lock-frame {
   position: relative;
-  width: 100%;
-  max-height: 25dvh;
-  margin: .28rem 0;
-  background: radial-gradient(ellipse closest-side, #09070bd9, transparent);
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 3px 3px 2px 2px;
+  background: #160e0a url("../src/levels/level-1/lock-plate.png") center / 100% 100%;
+  box-shadow: 0 0 0 1px var(--lock-edge), 0 11px 24px #000b, 0 0 20px var(--lock-light);
+  transition: box-shadow .26s ease-out;
 }
-.lock-mechanism svg { display: block; width: 100%; height: min(7.2rem, 25dvh); overflow: visible; }
-.lock-face { fill: #29201b69; stroke: #89674966; stroke-dasharray: .65 3.4; stroke-width: 4; }
-.lock-cylinder { fill: #2c211c; stroke: #a8846277; stroke-width: 1; }
-.lock-track { fill: none; stroke: #94725062; stroke-width: 5; }
-.lock-window { fill: none; stroke: #dda35d; stroke-width: 6; filter: drop-shadow(0 0 3px #e6a45896); }
-.lock-needle { transform: rotate(var(--lock-angle, 0deg)); transform-origin: 80px 73px; }
-.lock-needle path { stroke: #f5e1c8; stroke-width: 2.2; stroke-linecap: round; }
-.lock-needle circle { fill: #e2c198; }
-.lock-notch { fill: none; stroke: #a88462; stroke-width: 1; }
-.lock-keyway { fill: #0a080b; stroke: #a77d54; stroke-width: 1; }
-.level-lock.is-missed { border-color: #bf5d44; }
-.level-lock.is-missed .lock-needle path { stroke: #ff8b72; }
-.level-lock.is-open .lock-window { stroke: #a7c68c; filter: drop-shadow(0 0 3px #a7c68896); }
-#level-lock-status { display: grid; align-content: center; min-height: 2.25em; margin: .15rem 0 .45rem; font: .73rem/1.13 system-ui, sans-serif; }
-.level-lock footer button {
-  padding: .19rem .27rem;
-  border: 1px solid transparent;
-  background: #08070a47;
-  color: #cdb397;
-  font: .72rem system-ui, sans-serif;
-  white-space: nowrap;
+
+.lock-frame:has(.lock-art[data-art=ready]) { background-image: none; }
+
+.lock-frame::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(145deg, #ffdaa02b, transparent 33% 74%, #10080565);
+  box-shadow: inset 0 1px #ffdbab36, inset 0 -1px #090501;
+  opacity: .66;
+  pointer-events: none;
+  content: "";
+}
+
+.lock-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.lock-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.lock-shortcuts {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  padding-inline: 10%;
+  margin-top: -1px;
+}
+
+.lock-shortcuts button {
+  position: relative;
+  min-width: 2.45rem;
+  min-height: var(--lock-key-height);
+  padding: .14rem .43rem;
+  border: 1px solid #8b6340;
+  border-top-color: #b88d5c;
+  border-radius: 0 0 4px 4px;
+  background: repeating-linear-gradient(104deg, #ffe4b503 0 1px, transparent 2px 4px),
+    linear-gradient(#533a26, #26170f 35%, #150e0a);
+  box-shadow: inset 0 1px #f1bc7338, inset 0 0 5px #0009, 0 3px 8px #000b;
+  color: #f5d5aa;
+  text-shadow: 0 1px 2px #000;
   cursor: var(--cursor-pointer);
 }
-.level-lock footer button:hover:not(:disabled), .level-lock footer button:focus-visible { border-color: #c29a6d; color: #fff0d8; }
-.level-lock footer button:disabled { opacity: .5; cursor: var(--cursor-disabled); }
+
+.lock-shortcuts kbd { border: 0; padding: 0; color: inherit; }
+.lock-shortcuts button:is(:hover, :focus-visible):not([aria-disabled=true]) {
+  border-color: #e0b47b;
+  background: linear-gradient(#624429, #2e1d12 68%);
+}
+.lock-shortcuts button:focus-visible { outline: 2px solid #efb975; outline-offset: 2px; }
+.lock-shortcuts button:active:not([aria-disabled=true]) { box-shadow: inset 0 2px 6px #000c; }
+.lock-shortcuts button[aria-disabled=true] { opacity: .68; cursor: var(--cursor-disabled); }
 
 @keyframes lock-arrive {
-  from { opacity: 0; filter: brightness(1.38); }
-  to { opacity: 1; filter: brightness(1); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
+
+@media (pointer: coarse) {
+  .level-lock { --lock-key-height: 2.75rem; }
+  .lock-shortcuts button { min-width: 2.75rem; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .level-lock { animation: none; }
+  .lock-frame { transition: none; }
 }
+
+.level-door-movie, .level-door-fade {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #080709;
+}
+.level-door-movie { z-index: 40; object-fit: cover; }
+.level-door-fade { z-index: 41; opacity: 0; }
+.level-door-movie[hidden], .level-door-fade[hidden] { display: none; }

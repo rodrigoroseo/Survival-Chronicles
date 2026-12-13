@@ -2,9 +2,11 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomInt, r
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
 import { ROOM_ALPHABET, normalizeRoomCode, PLAYER_LIMIT, FIRST_STAGE } from "../shared/rooms.js";
-import { LEVEL_WORLD_KEYS } from "../shared/level-net.js";
+import { LEVEL_BASE_Y, LEVEL_ENEMY_COUNT, LEVEL_ENEMY_DAMAGE, LEVEL_POSES, LEVEL_WORLD_KEYS } from "../shared/level-net.js";
+import { LEVEL_BLEEDOUT_SECONDS, LEVEL_HELP_HEIGHT, LEVEL_HELP_RANGE, LEVEL_HELP_SECONDS } from "../shared/level-net.js";
 import { inventoryCatalog, isUsableItem } from "../shared/starting-kit.js";
 import { openingMapSeconds, perspectiveSeconds, skipMajority, videoSeconds } from "../shared/cinematic.js";
+import { createLevelInventory, transferInventory, updateLevelInventory } from "./level-inventory.js";
 
 const FIREARMS = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].firearm));
 const HEALING_ITEMS = new Set(Object.keys(inventoryCatalog).filter(id => isUsableItem(inventoryCatalog[id])));
@@ -24,10 +26,14 @@ function cleanState(data) {
   const crouched = data.c === true;
   return {
     x: number(data.x, -400, 60000), v: number(data.v, -900, 900), i: Math.sign(number(data.i, -1, 1)),
+    y: number(data.y, 0, LEVEL_BASE_Y, LEVEL_BASE_Y), g: data.g !== false,
     r: data.r === true, c: crouched, a: data.a === true, la: !crouched && data.a !== true && data.la === true,
     wh: number(data.wh, -7, 7), lh: number(data.lh, -7, 7), lt: number(data.lt, -7, 7),
     tf: side(data.tf), f: side(data.f), in: data.in === true,
     pg: !crouched && GRENADES.has(data.pg) ? data.pg : "", w: FIREARMS.has(data.w) ? data.w : "usp-s",
+    pose: LEVEL_POSES.has(data.pose?.[0]) ? [data.pose[0], number(data.pose[1], 0, 1)] : null,
+    condition: ["downed", "dying", "dead"].includes(data.condition) ? data.condition : null,
+    bleedout: number(data.bleedout, 0, LEVEL_BLEEDOUT_SECONDS),
   };
 }
 
@@ -354,7 +360,10 @@ export function attachRooms(server) {
     switch (data.k) {
       case "s": {
         const state = cleanState(data);
-        game.members.get(player.id).state = state;
+        const member = game.members.get(player.id);
+        updateLevelInventory(member.inventory, data.inventory, data.iv);
+        state.inventory = member.inventory.items.map(({ type, column, row, width, height }) => ({ type, column, row, width, height }));
+        member.state = state;
         gamecast(room, { type: "game", k: "s", id: player.id, t: Date.now(), ...state }, player.id);
         break;
       }
@@ -368,6 +377,17 @@ export function attachRooms(server) {
         game.world[data.key] = true;
         gamecast(room, { type: "game", k: "w", key: data.key, value: true, id: player.id }, player.id);
         break;
+      case "hit": {
+        const state = game.members.get(player.id).state;
+        if (!state || state.in || !Number.isInteger(data.enemy) || data.enemy < 0 || data.enemy >= LEVEL_ENEMY_COUNT
+          || !Object.hasOwn(LEVEL_ENEMY_DAMAGE, data.kind)) break;
+        const health = game.enemies[data.enemy];
+        if (health <= 0) break;
+        const remaining = Math.max(0, health - LEVEL_ENEMY_DAMAGE[data.kind]);
+        game.enemies[data.enemy] = remaining;
+        gamecast(room, { type: "game", k: "enemy", enemy: data.enemy, health: remaining });
+        break;
+      }
     }
   }
 
@@ -626,13 +646,16 @@ export function attachRooms(server) {
         if (round?.skip && (!round.levelAt || Date.now() < round.levelAt)) {
           throw new RoomError("LEVEL_WAITING", "Aguarde o carregamento dos outros jogadores.");
         }
-        const game = (room.game ??= { startedAt: round?.levelAt ?? Date.now(), members: new Map(), world: {} });
+        const game = (room.game ??= { startedAt: round?.levelAt ?? Date.now(), members: new Map(), world: {},
+          enemies: Array(LEVEL_ENEMY_COUNT).fill(100), inventories: new Map() });
         const state = game.members.get(player.id)?.state ?? null;
-        game.members.set(player.id, { state });
+        const inventory = game.inventories.get(player.id) ?? createLevelInventory(player.character);
+        game.inventories.set(player.id, inventory);
+        game.members.set(player.id, { state, inventory });
         gamecast(room, { type: "game", k: "join", id: player.id, name: player.name, character: player.character,
           t: Date.now(), state }, player.id);
         return {
-          startedAt: game.startedAt, serverNow: Date.now(), world: game.world,
+          startedAt: game.startedAt, serverNow: Date.now(), world: game.world, enemies: game.enemies, inventory,
           members: [...game.members].filter(([id]) => id !== player.id).map(([id, member]) => {
             const other = room.players.get(id);
             return { id, name: other?.name ?? "", character: other?.character, state: member.state };
@@ -642,6 +665,37 @@ export function attachRooms(server) {
       case "level-leave":
         leaveGame(room, player);
         break;
+      case "level-transfer": {
+        const from = room.game?.members.get(player.id);
+        const to = room.game?.members.get(fields.target);
+        const target = room.players.get(fields.target);
+        if (!player.inGame || !from || !to || from === to || target?.socket?.readyState !== WebSocket.OPEN) {
+          throw new RoomError("TRANSFER_UNAVAILABLE", "O aliado não está mais disponível.");
+        }
+        if (from.inventory.version !== fields.version) throw new RoomError("TRANSFER_CHANGED", "A maleta mudou. Tente novamente.");
+        const { error, refundedRounds } = transferInventory(from.inventory, to.inventory, fields.item);
+        if (error) throw new RoomError("TRANSFER_UNAVAILABLE", error === "full"
+          ? "A maleta do aliado está sem espaço para esse item." : "Esse item não está mais na sua maleta.");
+        send(socket, { type: "game", k: "inventory", inventory: from.inventory, item: fields.item, delta: -1, refundedRounds, name: target.name });
+        send(target.socket, { type: "game", k: "inventory", inventory: to.inventory, item: fields.item, delta: 1, name: player.name });
+        return true;
+      }
+      case "level-help": {
+        const game = room.game;
+        const helper = game?.members.get(player.id);
+        const target = game?.members.get(fields.target);
+        const targetSocket = room.players.get(fields.target)?.socket;
+        const a = helper?.state, b = target?.state;
+        const now = Date.now();
+        if (!player.inGame || !a || !b || a.condition || !a.g || b.condition !== "downed" || b.bleedout <= 0
+          || a.in !== b.in || Math.abs(a.x - b.x) > LEVEL_HELP_RANGE || Math.abs(a.y - b.y) > LEVEL_HELP_HEIGHT
+          || (target.helpUntil ?? 0) > now || (helper.helpUntil ?? 0) > now || targetSocket?.readyState !== WebSocket.OPEN) {
+          throw new RoomError("HELP_UNAVAILABLE", "O aliado não está mais disponível para resgate.");
+        }
+        target.helpUntil = helper.helpUntil = now + LEVEL_HELP_SECONDS * 1000;
+        send(targetSocket, { type: "game", k: "revive", id: player.id, x: a.x });
+        return true;
+      }
       case "start": {
         if (inProgress(room)) throw new RoomError("ROOM_STARTED", "A partida já começou.");
         const guests = [...room.players.values()].filter((member) => member !== player);

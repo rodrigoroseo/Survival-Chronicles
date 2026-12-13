@@ -310,8 +310,8 @@ export function createLevelLighting(gameplay, dividers, foreground, sprites) {
 
   function flashlights(ctx, frame, beams) {
     if (!beams.length) return;
-    const reach = frame.indoors ? 425 : 575;
-    const halfWidth = reach * .24;
+    const reach = frame.indoors ? 590 : 860;
+    const halfWidth = reach * .26;
     const tone = flashlightRgb.join(",");
     flashlightCone ??= createFlashlightCone();
     ctx.save();
@@ -327,6 +327,8 @@ export function createLevelLighting(gameplay, dividers, foreground, sprites) {
       ctx.translate(x, y);
       ctx.rotate(beam.heading);
       ctx.drawImage(flashlightCone, 0, -halfWidth, reach, halfWidth * 2);
+      ctx.globalAlpha = .27;
+      ctx.drawImage(flashlightCone, 0, -halfWidth * .42, reach * .93, halfWidth * .84);
       ctx.restore();
       if (floorDistance > 0 && floorDistance < reach) {
         const strength = 1 - floorDistance / reach;

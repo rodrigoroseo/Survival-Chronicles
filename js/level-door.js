@@ -1,13 +1,10 @@
+import openingDoor from "../src/levels/cutscenes/open-door.mp4";
+import { createLockArt } from "./lock-pick-art.js";
+import { createLockAttempt } from "./lock-pick-attempt.js";
+
 const toRadians = Math.PI / 180;
-const swing = 112;
-const pinWindows = [17, 14, 11];
-const periods = [2.5, 2.22, 1.98];
 
-function dialPoint(angle) {
-  return [80 + Math.sin(angle * toRadians) * 62, 73 - Math.cos(angle * toRadians) * 62].join(" ");
-}
-
-export function createLevelDoor(part, play, focusScene, changeInterior, beginInteraction, hooks = {}) {
+export function createLevelDoor(part, play, focusScene, changeInterior, beginInteraction, hooks) {
   const position = {
     x: part.x + 1687 * part.scale,
     y: part.y + 483 * part.scale,
@@ -17,13 +14,14 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
   const prompt = document.getElementById("level-door-prompt");
   const promptText = prompt.querySelector("span");
   const panel = document.getElementById("level-lock");
-  const indicator = panel.querySelector("#level-lock-pins");
-  const windowArc = panel.querySelector(".lock-window");
-  const message = panel.querySelector("#level-lock-status");
+  const movie = document.getElementById("level-door-movie");
+  const fadeScreen = document.getElementById("level-door-fade");
+  const announcement = panel.querySelector(".lock-announcement");
+  const art = createLockArt(panel.querySelector(".lock-art"));
+  const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
   const strikeButton = panel.querySelector(".lock-strike");
   const cancel = panel.querySelector(".lock-cancel");
-  const pins = pinWindows.map(() => document.createElement("i"));
-  indicator.append(...pins);
+  movie.src = openingDoor;
   const stone = document.createElement("canvas");
   stone.width = 46;
   stone.height = 72;
@@ -39,42 +37,100 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
   masonryPaint.globalCompositeOperation = "destination-in";
   masonryPaint.fillStyle = fade;
   masonryPaint.fillRect(0, 0, masonry.width, masonry.height);
-  const entryNote = "Acione quando o ponteiro cruzar a faixa iluminada.";
   let active = false;
   let unlocked = false;
   let inside = false;
   let inReach = false;
-  let currentPin = 0;
-  let misses = 0;
-  let center = 0;
-  let clock = 0;
-  let readyAt = 0;
-  let displayAngle = 0;
+  let attempt;
+  let pickingTime = 0;
+  let paused = false;
+  let enterOnUnlock = false;
+  let playingMovie = false;
+  let finishingMovie = false;
+  let exitFade;
+  let fadeAnimation;
   let stonePattern;
+  let panelWidth = 0;
+  let panelHeight = 0;
 
-  function selectPin(time) {
-    const side = currentPin % 2 ? -1 : 1;
-    center = side * (29 + Math.random() * 35);
-    const width = pinWindows[currentPin];
-    windowArc.setAttribute("d", `M ${dialPoint(center - width)} A 62 62 0 0 1 ${dialPoint(center + width)}`);
-    readyAt = time;
+  function syncControls(message) {
+    panel.dataset.state = attempt.phase;
+    strikeButton.setAttribute("aria-disabled", String(attempt.phase !== "picking"));
+    cancel.setAttribute("aria-disabled", String(enterOnUnlock));
+    if (message) announcement.textContent = message;
   }
 
-  function syncPins() {
-    pins.forEach((pin, index) => pin.classList.toggle("is-set", index < currentPin));
-    indicator.setAttribute("aria-label", `${currentPin} de ${pins.length} travas abertas`);
+  function fadeTo(opacity, duration) {
+    const current = Number(getComputedStyle(fadeScreen).opacity);
+    fadeAnimation?.cancel();
+    fadeScreen.style.opacity = opacity;
+    fadeAnimation = fadeScreen.animate([{ opacity: current }, { opacity }], {
+      duration: motionPreference.matches ? Math.min(duration, 120) : duration,
+      easing: "ease-in-out",
+    });
+    return fadeAnimation.finished.catch(() => {});
   }
 
-  function close() {
-    if (!active) return;
+  async function enterAfterMovie() {
+    if (!playingMovie || finishingMovie) return;
+    finishingMovie = true;
+    await (exitFade ?? fadeTo(1, 330));
+    panel.hidden = true;
+    movie.hidden = true;
+    movie.pause();
+    inside = true;
+    changeInterior(true, position.x, true);
+    await fadeTo(0, 420);
+    fadeScreen.hidden = true;
+    playingMovie = finishingMovie = enterOnUnlock = active = false;
+    attempt = null;
+    focusScene();
+  }
+
+  async function openMovie() {
+    playingMovie = true;
+    exitFade = null;
+    fadeScreen.hidden = false;
+    await fadeTo(1, 310);
+    if (!playingMovie || finishingMovie) return;
+    panel.hidden = true;
+    movie.hidden = false;
+    movie.currentTime = 0;
+    let startTimeout;
+    try {
+      await Promise.race([
+        movie.play().catch(() => {
+          movie.muted = true;
+          return movie.play();
+        }),
+        new Promise((_, reject) => { startTimeout = setTimeout(() => reject(new Error("Vídeo indisponível")), 7000); }),
+      ]);
+      if (!finishingMovie && !exitFade) fadeTo(0, 400);
+    } catch {
+      enterAfterMovie();
+    } finally {
+      clearTimeout(startTimeout);
+    }
+  }
+  movie.addEventListener("ended", enterAfterMovie);
+  movie.addEventListener("error", enterAfterMovie);
+  movie.addEventListener("timeupdate", () => {
+    if (!playingMovie || finishingMovie || exitFade) return;
+    const remaining = movie.duration - movie.currentTime;
+    if (remaining > 0 && remaining <= .57) exitFade = fadeTo(1, Math.min(400, remaining * 1000));
+  });
+
+  function close(withSound = true) {
+    if (!active || playingMovie || enterOnUnlock) return;
     active = false;
     panel.hidden = true;
-    play("back");
+    attempt = null;
+    if (withSound) play("back");
     focusScene();
   }
 
   function interact() {
-    if (active || !inReach || !beginInteraction()) return false;
+    if (active || !inReach || (!unlocked && !hooks.hasPick()) || !beginInteraction(position.x)) return false;
     if (unlocked) {
       inside = !inside;
       changeInterior(inside, position.x);
@@ -83,54 +139,44 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
       return true;
     }
     active = true;
+    paused = false;
+    enterOnUnlock = false;
+    art.preload();
+    if (movie.preload === "none") {
+      movie.preload = "auto";
+      movie.load();
+    }
+    attempt = createLockAttempt();
+    pickingTime = 0;
+    panelWidth = panelHeight = 0;
     prompt.hidden = true;
     panel.hidden = false;
-    panel.classList.remove("is-missed", "is-open");
-    strikeButton.disabled = false;
-    message.textContent = entryNote;
-    currentPin = misses = 0;
-    syncPins();
-    selectPin(clock);
+    syncControls("Fechadura. Acerte três pinos. Espaço para acionar a gazua, Esc para sair.");
+    art.draw(attempt, 0, motionPreference.matches);
     play("open");
     focusScene();
+    panel.focus({ preventScroll: true });
     return true;
   }
 
   function strike() {
-    if (!active || clock < readyAt) return;
-    if (unlocked) {
-      close();
-      return;
-    }
-    if (Math.abs(displayAngle - center) <= pinWindows[currentPin]) {
-      currentPin++;
-      syncPins();
-      panel.classList.remove("is-missed");
-      play(currentPin === pins.length ? "confirm" : "select");
-      if (currentPin === pins.length) {
-        unlocked = true;
-        hooks.onUnlock?.();
-        panel.classList.add("is-open");
-        strikeButton.disabled = true;
-        message.textContent = "Porta destrancada.";
-        readyAt = clock + .55;
-        return;
-      }
-      message.textContent = "Trava liberada. Acerte a próxima.";
-      selectPin(clock + .27);
-      return;
-    }
-    misses++;
-    play("back");
-    panel.classList.add("is-missed");
-    if (misses === 3) {
-      currentPin = misses = 0;
-      syncPins();
-      message.textContent = "A gazua escapou. Recomece.";
-      selectPin(clock + .68);
-    } else {
-      message.textContent = `Fora da faixa. ${3 - misses} antes de reiniciar.`;
-      readyAt = clock + .44;
+    if (!active || paused || unlocked) return;
+    const result = attempt.strike();
+    if (result === "opened") {
+      unlocked = enterOnUnlock = true;
+      hooks.onUnlock();
+      play("confirm");
+      syncControls("Fechadura aberta.");
+    } else if (result === "set") {
+      play("select");
+      syncControls(`${attempt.pins} de 3 pinos liberados.`);
+    } else if (result === "broken") {
+      hooks.breakPick();
+      play("back");
+      syncControls(hooks.hasPick() ? "Gazua quebrada. Preparando outra." : "Gazua quebrada. Acabaram as gazuas.");
+    } else if (result === "jammed") {
+      play("back");
+      syncControls(`Gazua emperrada. ${attempt.misses} de 3 erros.`);
     }
   }
 
@@ -139,48 +185,72 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
     if (unlocked) return;
     unlocked = true;
     if (!active) return;
-    panel.classList.add("is-open");
-    strikeButton.disabled = true;
-    message.textContent = "Um aliado destrancou a porta.";
-    readyAt = clock + .9;
+    attempt.open();
+    syncControls("Um aliado destrancou a porta.");
+  }
+
+  function moveFocus(backwards) {
+    if (panel.hidden || playingMovie) return;
+    const next = document.activeElement === strikeButton ? cancel
+      : document.activeElement === cancel ? strikeButton : backwards ? cancel : strikeButton;
+    next.focus({ preventScroll: true });
   }
 
   prompt.addEventListener("click", interact);
   strikeButton.addEventListener("click", strike);
-  cancel.addEventListener("click", close);
+  cancel.addEventListener("click", () => close());
 
-  function update(frame, player, cssScale, paused) {
-    inReach = Math.abs(player.x - position.x) <= (inside ? 78 : 115);
+  function placePanel(x, y, cssScale) {
+    if (panelWidth === innerWidth && panelHeight === innerHeight) return;
+    panelWidth = innerWidth;
+    panelHeight = innerHeight;
+    const gap = Math.max(22, 34 * cssScale);
+    const right = panelWidth - x - gap - 8;
+    const leftRoom = x - gap - 8;
+    const width = panel.offsetWidth;
+    let side = (panelWidth - width) / 2;
+    if (right >= width) side = x + gap;
+    else if (leftRoom >= width) side = x - gap - width;
+    const left = Math.min(panelWidth - width - 7, Math.max(7, side));
+    const top = Math.max(7, Math.min(panelHeight - panel.offsetHeight - 7, y + 15 * cssScale));
+    panel.style.transform = `translate(${left}px,${top}px)`;
+  }
+
+  function update(frame, player, cssScale, menuOpen) {
+    if (!unlocked && Math.abs(player.x - position.x) < 650) art.preload();
+    inReach = Math.abs(player.y - (frame.cameraY + frame.groundTop)) <= 27
+      && Math.abs(player.x - position.x) <= (inside ? 78 : unlocked ? 70 : 49);
     prompt.hidden = active || !inReach;
-    const label = inside ? "Sair" : unlocked ? "Entrar" : "Arrombar";
+    const available = unlocked || hooks.hasPick();
+    prompt.disabled = !available;
+    const label = inside ? "Sair" : unlocked ? "Entrar" : available ? "Arrombar" : "Sem gazua";
     if (promptText.textContent !== label) promptText.textContent = label;
     const x = (position.x - frame.cameraX) * cssScale;
     const y = (inside ? frame.groundTop - 168 : position.y - frame.cameraY) * cssScale;
     if (!prompt.hidden) prompt.style.transform = `translate(${x}px,${y - 22}px) translate(-50%,-100%)`;
-    if (!active) return;
-    if (!paused) clock += frame.delta;
-    if (unlocked && clock >= readyAt) {
-      close();
+    if (!active || playingMovie) return;
+    paused = menuOpen;
+    if (!paused) pickingTime += frame.delta;
+    const stage = paused ? null : attempt.update(frame.delta);
+    if (stage === "opened") {
+      if (enterOnUnlock) openMovie();
+      else close(false);
       return;
     }
-    if (!unlocked && clock >= readyAt) {
-      displayAngle = -Math.cos((clock - readyAt) / periods[currentPin] * Math.PI * 2) * swing;
-      panel.style.setProperty("--lock-angle", `${displayAngle}deg`);
-      panel.classList.remove("is-missed");
-    }
-    const width = panel.offsetWidth;
-    const height = panel.offsetHeight;
-    const gap = Math.max(22, 34 * cssScale);
-    const side = x + gap + width + 8 <= innerWidth ? x + gap : x - gap - width;
-    const left = Math.min(innerWidth - width - 7, Math.max(7, side));
-    const top = Math.max(7, Math.min(innerHeight - height - 7, y + 15 * cssScale));
-    panel.style.transform = `translate(${left}px,${top}px)`;
+    if (stage === "broken") {
+      if (!hooks.hasPick()) return close(false);
+      attempt = createLockAttempt();
+      pickingTime = 0;
+      syncControls("Gazua nova. Acerte três pinos.");
+    } else if (stage === "picking") syncControls();
+    art.draw(attempt, pickingTime, frame.reduceMotion);
+    placePanel(x, y, cssScale);
   }
 
   function drawHighlight(ctx, frame, player) {
     if (inside) return;
     const { x, y, width, height } = position;
-    const nearby = Math.abs(player.x - x) <= 115;
+    const nearby = Math.abs(player.x - x) <= 49;
     const left = x - frame.cameraX - width / 2;
     if (left + width < 0 || left > frame.width) return;
     const top = y - frame.cameraY;
@@ -211,6 +281,12 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
     ctx.translate(left + width * .72, top + height * .62);
     ctx.rotate(Math.PI / 4);
     ctx.fillRect(-1.8, -1.8, 3.6, 3.6);
+    if (active && !unlocked && !playingMovie) {
+      const jam = attempt.phase === "jammed" || attempt.phase === "broken";
+      ctx.rotate(attempt.angle * toRadians * .45 - Math.PI / 2);
+      ctx.fillStyle = jam ? "#ff7350" : "#ebc99b";
+      ctx.fillRect(-12, -1, attempt.phase === "broken" ? 5 : 14, 1.7);
+    }
     ctx.restore();
   }
 
@@ -277,11 +353,12 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
 
   return {
     get active() { return active; },
+    get pickProgress() { return active && !unlocked ? (pickingTime % 1.85) / 1.85 : null; },
     get inside() { return inside; },
     get inReach() { return inReach; },
     get x() { return position.x; },
     get unlocked() { return unlocked; },
     setUnlocked,
-    close, interact, strike, update, drawHighlight, drawInterior,
+    close, interact, moveFocus, strike, update, drawHighlight, drawInterior,
   };
 }

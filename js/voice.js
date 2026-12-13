@@ -283,9 +283,10 @@ function createVoiceEngine() {
 
   function applyOutgoingGate() {
     const pttHeld = pttCodes.size > 0 || pttRelease !== null;
+    const radioReady = levelState.active ? pttCodes.size > 0 && levelState.radioReady === true : pttHeld;
     const canCapture = Boolean(rawTrack) && permission === "granted";
-    const transmitting = canCapture && settings.micVolume > 0 && (settings.mode === "always" || (settings.mode === "ptt" && pttHeld));
-    const radio = canCapture && settings.micVolume > 0 && settings.mode !== "off" && pttHeld;
+    const transmitting = canCapture && settings.micVolume > 0 && (settings.mode === "always" || (settings.mode === "ptt" && radioReady));
+    const radio = canCapture && settings.micVolume > 0 && settings.mode !== "off" && radioReady;
     micActive = transmitting;
     monitoring = Boolean(monitorRequest && canCapture && outgoingTrack && outgoingTrack !== rawTrack
       && micCtx?.state === "running");
@@ -882,39 +883,31 @@ function createVoiceEngine() {
       }
       const remote = remoteMap.get(id);
       const tx = remoteTx.get(id) || { speaking: false, radio: false };
-      if (!remote) {
-        if (tx.radio && !muted) {
-          const info = rosterMap.get(id);
+      if (tx.radio) {
+        const info = remote ?? rosterMap.get(id);
+        if (!muted) {
           nextRadios.set(id, { id, name: info?.name || "Aliado", character: info?.character || "dante" });
           if (!prevRadios.has(id)) newBeep = true;
-          peer.applyAudio({ masterGain, lobby: 0, prox: 0, cutoff: 18000, pan: 0, outdoorWet: 0, indoorWet: 0, radio: 1 });
-        } else {
-          peer.applyAudio({ masterGain, lobby: 0, prox: 0, cutoff: 18000, pan: 0, outdoorWet: 0, indoorWet: 0, radio: 0 });
         }
+        peer.applyAudio({ masterGain, lobby: 0, prox: 0, cutoff: 18000, pan: 0, outdoorWet: 0, indoorWet: 0, radio: 1 });
+        continue;
+      }
+      if (!remote) {
+        peer.applyAudio({ masterGain, lobby: 0, prox: 0, cutoff: 18000, pan: 0, outdoorWet: 0, indoorWet: 0, radio: 0 });
         continue;
       }
 
       const sameSpace = Boolean(remote.inside) === Boolean(levelState.indoors);
       if (!sameSpace) {
-        const { closeness, volume, cutoff, pan } = doorAcoustics(remote.x, levelState.listenerX, levelState.doorX, 650);
-        const radio = tx.radio ? 1 - clamp(closeness * 4, 0, 1) : 0;
-        if (radio > 0 && !muted) {
-          nextRadios.set(id, { id, name: remote.name, character: remote.character });
-          if (!prevRadios.has(id)) newBeep = true;
-        }
+        const { volume, cutoff, pan } = doorAcoustics(remote.x, levelState.listenerX, levelState.doorX, 650);
         peer.applyAudio({ masterGain, lobby: 0, prox: volume, cutoff, pan, outdoorWet: 0,
-          indoorWet: levelState.indoors ? .21 : 0, radio });
+          indoorWet: levelState.indoors ? .21 : 0, radio: 0 });
         continue;
       }
       const { volume, cutoff, pan, falloff } = proximityVoice(remote.x, levelState.listenerX);
-      const radio = tx.radio ? clamp((falloff - .45) / .47, 0, 1) : 0;
-      if (radio > .04 && !muted) {
-        nextRadios.set(id, { id, name: remote.name, character: remote.character });
-        if (!prevRadios.has(id)) newBeep = true;
-      }
       const outdoorWet = levelState.indoors ? 0 : .14 + falloff * .22;
       const indoorWet = levelState.indoors ? .30 : 0;
-      peer.applyAudio({ masterGain, lobby: 0, prox: volume * (1 - radio), cutoff, pan, outdoorWet, indoorWet, radio });
+      peer.applyAudio({ masterGain, lobby: 0, prox: volume, cutoff, pan, outdoorWet, indoorWet, radio: 0 });
     }
 
     if (radioNoiseGain && playCtx) {
@@ -1088,8 +1081,12 @@ function createVoiceEngine() {
       updateRouting();
       emitState();
     },
+    isPttHeld: () => pttCodes.size > 0,
     setLevelState(next) {
+      const wasActive = levelState.active;
+      const wasReady = levelState.radioReady;
       levelState = next?.active ? next : { active: false };
+      if (wasActive !== levelState.active || wasReady !== levelState.radioReady) applyOutgoingGate();
       updateRouting();
     },
   };

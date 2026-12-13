@@ -46,6 +46,8 @@ export function createSurvivalState(character, roomCode) {
     shortcuts: loadShortcuts(character, kit.weapon),
     get loaded() { return magazines[this.weapon] ?? 0; },
     set loaded(rounds) { magazines[this.weapon] = rounds; },
+    magazineRounds(type) { return magazines[type] ?? 0; },
+    setMagazineRounds(type, rounds) { magazines[type] = rounds; },
     get reserve() { return this.inventory.find(item => item.type === "pistol-ammo")?.quantity ?? 0; },
   };
 }
@@ -95,6 +97,15 @@ export function equipItem(state, item) {
   if (!slot || !state.inventory.includes(item) || item.quantity <= 0) return false;
   state[slot] = item.type;
   return true;
+}
+
+export function replaceInventory(state, items) {
+  state.inventory = items;
+  for (const slot of ["weapon", "melee", "herb", "grenade"]) {
+    if (items.some(item => item.type === state[slot] && item.quantity > 0)) continue;
+    if (slot === "weapon" && state.weapon) state.loaded = 0;
+    state[slot] = items.find(item => item.quantity > 0 && equipmentSlot(item) === slot)?.type ?? null;
+  }
 }
 
 export function assignWeaponShortcut(state, number, item) {

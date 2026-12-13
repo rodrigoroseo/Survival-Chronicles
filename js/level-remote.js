@@ -8,6 +8,7 @@ import { canAct, movementPace, stancePace, updateTravel, walkStrideLength } from
 import { grenadeThrow, meleeActionFor, reloadAction } from "./level-player-art.js";
 import { playLevelSound } from "./level-sound.js";
 import { doorAcoustics } from "./level-acoustics.js";
+import { LEVEL_HELP_HEIGHT, LEVEL_HELP_RANGE } from "../shared/level-net.js";
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 // Distância máxima, em unidades da fase, em que cada som ainda é audível.
@@ -16,6 +17,8 @@ const hearing = { fire: 2700, knife: 950, soft: 560, heavy: 860, aim: 460, reloa
 const doorSounds = { select: ["aim", 1.25, .55], back: ["aim", .8, .5], open: ["heavy", .7, .55], confirm: ["heavy", .55, .85] };
 const staleAfter = 7000;
 const fallbackWeapon = "usp-s";
+const fixedPoses = new Set(["ladder", "stairs", "rollForward", "rollBackward", "damage", "restrained", "escape",
+  "downed", "crawl", "helping", "helped", "dying"]);
 
 export function createRemoteCrew({ playerArt, combat, grenades, groundY, listener }) {
   const members = new Map();
@@ -53,7 +56,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     };
     const remote = {
       id, name, character, inside: false, seen: false, heardAt: performance.now(), player,
-      net: { at: 0, x: 0, speed: 0, input: 0, running: false, crouched: false, aiming: false, flashlight: false,
+      net: { at: 0, x: 0, y: groundY, speed: 0, input: 0, running: false, crouched: false, aiming: false, flashlight: false,
         weaponHeading: .14, lookHeading: .14, lookTilt: .14, targetFacing: 1, grenade: "" },
     };
     remote.actor = { draw: (ctx, frame) => draw(remote, ctx, frame),
@@ -84,6 +87,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     const { net, player } = remote;
     net.at = clock - delay;
     net.x = s.x;
+    net.y = s.y ?? groundY;
     net.speed = s.v;
     net.input = s.i;
     net.running = s.r;
@@ -94,13 +98,20 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     net.lookHeading = s.lh;
     net.lookTilt = s.lt;
     net.targetFacing = s.tf;
+    net.facing = s.f;
     net.grenade = s.pg;
+    player.specialPose = s.pose ? { track: s.pose[0], progress: s.pose[1] } : null;
+    player.grounded = s.g !== false;
+    player.condition = s.condition;
+    player.bleedout = s.bleedout;
     remote.inside = s.in;
+    remote.inventory = s.inventory;
     remote.heardAt = performance.now();
     if (s.w) player.survival.weapon = s.w;
     if (!remote.seen) {
       remote.seen = true;
       player.x = s.x;
+      player.y = net.y;
       player.facing = player.targetFacing = s.f;
       player.lookHeading = s.lh;
       player.lookTilt = s.lt;
@@ -111,6 +122,17 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
 
   function step(remote, delta) {
     const { player: p, net: n } = remote;
+    if (fixedPoses.has(p.specialPose?.track)) {
+      if (p.condition === "downed" && p.specialPose.track !== "helped") p.bleedout = Math.max(0, p.bleedout - delta);
+      p.aiming = p.flashlight = p.running = p.crouched = false;
+      p.attack = p.turn = p.bodyTurn = null;
+      p.speed = n.speed;
+      p.direction = Math.sign(n.speed);
+      p.facing = p.targetFacing = n.facing;
+      p.x = soften(p.x + n.speed * delta, n.x + n.speed * clamp(clock - n.at, 0, .15), 17, delta);
+      p.y = soften(p.y, n.y, 17, delta);
+      return;
+    }
     const action = p.attack;
     const knife = action?.kind === "knife";
     const throwing = action?.kind === "throw";
@@ -145,6 +167,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     const error = expected - p.x;
     if (Math.abs(error) > 420) p.x = expected;
     else if (canAct(p)) p.x += error * (1 - Math.exp(-delta * 9));
+    p.y = Math.abs(n.y - p.y) > 180 ? n.y : soften(p.y, n.y, 15, delta);
 
     const distance = Math.abs(p.speed) * delta;
     p.flashlight = flashlightRequested && canAct(p);
@@ -281,6 +304,26 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
       // A conexão de voz é independente dos pacotes de posição e da visibilidade do ator.
       return [...members.values()].filter(remote => remote.seen)
         .map(remote => ({ id: remote.id, name: remote.name, character: remote.character, x: remote.player.x, inside: remote.inside }));
+    },
+    inventoryTargets() {
+      const limit = performance.now() - staleAfter;
+      return [...members.values()].filter(remote => remote.heardAt > limit)
+        .map(({ id, name, inventory }) => ({ id, name, inventory }));
+    },
+    nearestDowned(player, inside) {
+      let nearest = null;
+      let distance = LEVEL_HELP_RANGE;
+      const limit = performance.now() - staleAfter;
+      for (const remote of members.values()) {
+        const ally = remote.player;
+        if (!remote.seen || remote.inside !== inside || remote.heardAt <= limit || ally.condition !== "downed"
+          || !ally.bleedout || ally.specialPose?.track === "helped" || Math.abs(ally.y - player.y) > LEVEL_HELP_HEIGHT) continue;
+        const gap = Math.abs(ally.x - player.x);
+        if (gap > distance) continue;
+        nearest = remote;
+        distance = gap;
+      }
+      return nearest;
     },
     get active() { return members.size > 0; },
   };
