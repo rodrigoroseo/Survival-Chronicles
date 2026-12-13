@@ -6,14 +6,16 @@ export const inventoryCatalog = {
   knife: { name: "Faca", width: 2, height: 2, slot: "melee", meleeHands: 1 },
   crowbar: { name: "Pé de cabra", width: 3, height: 2, slot: "melee", meleeHands: 2 },
   shovel: { name: "Pá", width: 3, height: 2, slot: "melee", meleeHands: 2 },
-  "green-herb": { name: "Erva verde", width: 2, height: 2, slot: "herb", healing: 35 },
-  "mixed-herbs": { name: "Mistura de ervas (VE + VR + AM)", width: 2, height: 2, slot: "herb", healing: 65 },
+  "green-herb": { name: "Erva verde", width: 2, height: 2, slot: "herb", healing: 35, useAnimation: "eat" },
+  "mixed-herbs": { name: "Mistura de ervas (VE + VR + AM)", width: 2, height: 2, slot: "herb", healing: 65, useAnimation: "eat" },
   "frag-grenade": { name: "Granada de fragmentação", width: 1, height: 2, slot: "grenade" },
   "smoke-grenade": { name: "Granada de fumaça", width: 1, height: 2, slot: "grenade" },
   flashbang: { name: "Granada flashbang", width: 1, height: 2, slot: "grenade" },
   "incendiary-grenade": { name: "Granada incendiária", width: 1, height: 2, slot: "grenade" },
   molotov: { name: "Molotov", width: 1, height: 2, slot: "grenade" },
-  "antiviral-serum": { name: "Soro antiviral", width: 1, height: 2, antiviral: true },
+  "antiviral-serum": { name: "Soro antiviral", width: 1, height: 2, antiviral: true, useAnimation: "apply" },
+  "test-healing-spray": { name: "Spray curativo (teste)", width: 1, height: 2, healing: 15, useAnimation: "apply" },
+  "test-syringe": { name: "Seringa de cura (teste)", width: 1, height: 2, healing: 25, useAnimation: "apply" },
 };
 
 export const equipmentSlot = item => item.firearm ? "weapon" : item.slot;
@@ -28,9 +30,13 @@ export const startingKits = {
     grenades: ["flashbang"], extra: "antiviral-serum" },
 };
 
+// Itens provisórios para testar o golpe com duas mãos e a cura aplicada no corpo.
+const danteTestItems = ["shovel", "test-healing-spray", "test-syringe"];
+
 export function createStartingItems(character) {
   const { weapon, ammo, herb, melee, grenades, extra } = startingKits[character];
   const items = [weapon, "pistol-ammo", melee, herb, ...grenades];
   if (extra) items.push(extra);
+  if (character === "dante") items.push(...danteTestItems);
   return items.map(type => ({ type, quantity: type === "pistol-ammo" ? ammo : 1, ...inventoryCatalog[type] }));
 }

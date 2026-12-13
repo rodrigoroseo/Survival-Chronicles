@@ -1,6 +1,7 @@
 import { shotTravel } from "./level-aim.js";
 
 const tau = Math.PI * 2;
+const flashPower = age => Math.max(0, 1 - Math.max(0, age - .023) / .10) ** 2;
 
 export function createLevelCombatFX() {
   let shots = [];
@@ -21,6 +22,17 @@ export function createLevelCombatFX() {
     for (const shot of shots) shot.age += delta;
   }
 
+  function lights(frame) {
+    return shots.flatMap(shot => {
+      const power = flashPower(shot.age);
+      if (!power || shot.indoors !== Boolean(frame.indoors)) return [];
+      const radius = frame.reduceMotion ? 55 : 120;
+      const x = shot.x - frame.cameraX, y = shot.y - frame.cameraY;
+      if (x < -radius || x > frame.width + radius || y < -radius || y > frame.height + radius) return [];
+      return [{ x, y, radius, intensity: power * (frame.reduceMotion ? .62 : 1.35), kind: "muzzle", layer: "gameplay" }];
+    });
+  }
+
   function draw(ctx, frame) {
     for (const { x, y, dx, dy, travel, flashAngle, age, sparks, indoors } of shots) {
       if (indoors !== Boolean(frame.indoors)) continue;
@@ -30,25 +42,34 @@ export function createLevelCombatFX() {
       ctx.save();
       ctx.translate(originX, originY);
       ctx.rotate(flashAngle);
-      if (age < .105) {
-        const strength = 1 - age / .105;
-        const radius = frame.reduceMotion ? 21 : 46;
-        const light = ctx.createRadialGradient(0, 0, 1, 0, 0, radius);
-        light.addColorStop(0, `rgba(255,237,201,${strength * .61})`);
-        light.addColorStop(.28, `rgba(253,159,78,${strength * .27})`);
+      if (age < .09) {
+        const strength = flashPower(age) * (frame.reduceMotion ? .65 : 1);
+        const radius = frame.reduceMotion ? 17 : 29;
+        const light = ctx.createRadialGradient(5, 0, 1, 5, 0, radius);
+        light.addColorStop(0, `rgba(255,246,222,${strength * .78})`);
+        light.addColorStop(.32, `rgba(255,171,89,${strength * .41})`);
         light.addColorStop(1, "transparent");
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
         ctx.fillStyle = light;
-        ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
+        ctx.fillRect(5 - radius, -radius, radius * 2, radius * 2);
+        const width = 4 + strength * 4;
+        const reach = 9 + strength * (frame.reduceMotion ? 17 : 30);
         ctx.beginPath();
-        ctx.moveTo(-3, 0);
-        ctx.lineTo(12, -6 * strength);
-        ctx.lineTo(9, -2);
-        ctx.lineTo(33 * strength + 5, 0);
-        ctx.lineTo(8, 2);
-        ctx.lineTo(13, 5 * strength);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(13, -width);
+        ctx.lineTo(11, -width * .36);
+        ctx.lineTo(reach, -.7);
+        ctx.lineTo(14, width * .35);
+        ctx.lineTo(18, width * .8);
         ctx.closePath();
-        ctx.fillStyle = `rgba(255,221,170,${.95 * strength})`;
+        const flame = ctx.createLinearGradient(0, 0, reach, 0);
+        flame.addColorStop(0, `rgba(255,252,239,${strength})`);
+        flame.addColorStop(.42, `rgba(255,221,153,${strength * .91})`);
+        flame.addColorStop(1, `rgba(255,138,63,${strength * .35})`);
+        ctx.fillStyle = flame;
         ctx.fill();
+        ctx.restore();
       }
       if (age < .07 && !frame.reduceMotion) {
         ctx.save();
@@ -91,5 +112,5 @@ export function createLevelCombatFX() {
     }
   }
 
-  return { fire, step, draw, clear: () => { shots = []; }, get active() { return shots.length > 0; } };
+  return { fire, step, lights, draw, clear: () => { shots = []; }, get active() { return shots.length > 0; } };
 }

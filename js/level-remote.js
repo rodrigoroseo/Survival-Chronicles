@@ -5,7 +5,7 @@
 
 import { aimDrawTime, followBody, followHeading, soften, worldAimHeading } from "./level-aim.js";
 import { canAct, movementPace, stancePace, updateTravel, walkStrideLength } from "./level-motion.js";
-import { grenadeThrow, knifeAction, reloadAction } from "./level-player-art.js";
+import { grenadeThrow, meleeActionFor, reloadAction } from "./level-player-art.js";
 import { playLevelSound } from "./level-sound.js";
 import { doorAcoustics } from "./level-acoustics.js";
 
@@ -46,17 +46,18 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
   function create({ id, name, character }) {
     const player = {
       character, x: 0, y: groundY, facing: 1, direction: 0, grounded: true, running: false, crouched: false,
-      aiming: false, weaponHeading: .14, aimAge: aimDrawTime, lookHeading: .14, lookTilt: .14, headPitch: 0,
+      aiming: false, flashlight: false, weaponHeading: .14, aimAge: aimDrawTime, lookHeading: .14, lookTilt: .14, headPitch: 0,
       targetFacing: 1, bodyTurn: null, aimSlowdown: 0, crouchSlowdown: 0, movePenalty: 0, gait: .24,
       runBlend: 0, speed: 0, turn: null, attack: null,
       survival: { weapon: fallbackWeapon }, preparingGrenade: null, grenadeRaisedAt: null,
     };
     const remote = {
       id, name, character, inside: false, seen: false, heardAt: performance.now(), player,
-      net: { at: 0, x: 0, speed: 0, input: 0, running: false, crouched: false, aiming: false,
+      net: { at: 0, x: 0, speed: 0, input: 0, running: false, crouched: false, aiming: false, flashlight: false,
         weaponHeading: .14, lookHeading: .14, lookTilt: .14, targetFacing: 1, grenade: "" },
     };
-    remote.actor = { draw: (ctx, frame) => draw(remote, ctx, frame) };
+    remote.actor = { draw: (ctx, frame) => draw(remote, ctx, frame),
+      flashlight: frame => player.flashlight ? playerArt.flashlightBeam(player, frame.time, frame.reduceMotion) : null };
     return remote;
   }
 
@@ -88,6 +89,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     net.running = s.r;
     net.crouched = s.c;
     net.aiming = s.a;
+    net.flashlight = s.la === true && playerArt.supportsFlashlight(player);
     net.weaponHeading = s.wh;
     net.lookHeading = s.lh;
     net.lookTilt = s.lt;
@@ -115,15 +117,18 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     const healing = action?.kind === "heal";
     const reloading = action?.kind === "reload";
     const planted = knife || throwing;
-    const grenadeReady = n.grenade && !throwing ? n.grenade : null;
+    p.crouched = !planted && !healing && !reloading && n.crouched;
+    const grenadeReady = n.grenade && !n.crouched && !action ? n.grenade : null;
     const handsOccupied = planted || healing || reloading || Boolean(grenadeReady);
 
     if (Boolean(grenadeReady) !== Boolean(p.preparingGrenade)) p.grenadeRaisedAt = grenadeReady ? clock : null;
     p.preparingGrenade = grenadeReady;
 
     const direction = planted ? 0 : n.input;
-    p.crouched = throwing ? action.crouched : !planted && !healing && n.crouched;
-    const limit = stancePace(p, (n.aiming && !planted) || reloading || Boolean(grenadeReady), p.crouched, delta);
+    const aimRequested = n.aiming && !p.crouched;
+    const flashlightRequested = n.flashlight && !p.crouched && !aimRequested && !action && !grenadeReady;
+    const raised = (aimRequested && !planted) || reloading || Boolean(grenadeReady) || flashlightRequested;
+    const limit = stancePace(p, raised, p.crouched, delta);
     p.running = Boolean(direction && limit === Infinity && !action && n.running);
     if (!planted) p.targetFacing = n.targetFacing;
     const runPace = direction === p.targetFacing ? movementPace.run : movementPace.backpedal;
@@ -142,9 +147,10 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     else if (canAct(p)) p.x += error * (1 - Math.exp(-delta * 9));
 
     const distance = Math.abs(p.speed) * delta;
+    p.flashlight = flashlightRequested && canAct(p);
     p.direction = p.turn?.motion ?? (distance > .001 ? Math.sign(p.speed) : direction);
     p.runBlend = soften(p.runBlend, Number(p.running), 12, delta);
-    const stepLength = p.crouched ? 122 : p.aiming ? 142
+    const stepLength = p.crouched ? 122 : (p.aiming || p.flashlight) ? 142
       : walkStrideLength + p.runBlend * (p.direction === p.facing ? 50 : 25);
     if (!p.turn && distance > 0) {
       const phase = p.gait + distance / stepLength;
@@ -161,7 +167,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     p.headPitch = clamp(p.lookTilt, -.32, .29);
     followBody(p, delta);
 
-    const wantsAim = n.aiming && !handsOccupied && canAct(p);
+    const wantsAim = aimRequested && !handsOccupied && canAct(p);
     if (wantsAim !== p.aiming) {
       if (wantsAim) {
         p.aimAge = 0;
@@ -174,7 +180,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
       const settle = Math.max(0, aimDrawTime - p.aimAge);
       p.aimAge = Math.min(aimDrawTime, p.aimAge + delta);
       if (settle < delta) p.weaponHeading = followHeading(p.weaponHeading, n.weaponHeading, delta - settle);
-    }
+    } else if (p.flashlight) p.weaponHeading = followHeading(p.weaponHeading, n.weaponHeading, delta);
 
     if (action) {
       const previous = action.age;
@@ -202,22 +208,28 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
         p.attack = { kind: "fire", age: 0, duration: .27, heading: e.hd };
         hear("fire", 1, 1, e.ox, e.in ?? remote.inside);
         break;
-      case "knife":
+      case "knife": {
         if (e.melee) p.survival.melee = e.melee;
         if (canAct(p)) {
           p.targetFacing = p.facing = e.f;
           p.bodyTurn = null;
           p.speed = 0;
         }
-        p.attack = { kind: "knife", age: Math.min(delay, knifeAction.cue - .001), melee: p.survival.melee, ...knifeAction };
+        const ground = e.ground === true && playerArt.supportsGroundMelee(p);
+        const meleeAction = meleeActionFor(p.survival.melee, ground);
+        p.attack = { kind: "knife", age: Math.min(delay, meleeAction.cue - .001), melee: p.survival.melee,
+          ground, ...meleeAction };
         break;
+      }
       case "reload":
+        if (remote.net.crouched) break;
         p.attack = { kind: "reload", age: 0, ...reloadAction };
         break;
       case "heal":
         p.attack = { kind: "heal", age: 0, duration: 1.08, cue: .66, item: { type: e.item } };
         break;
       case "throw":
+        if (remote.net.crouched || e.cr) break;
         if (canAct(p)) {
           p.targetFacing = p.facing = e.f;
           p.bodyTurn = null;
@@ -225,7 +237,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
         p.preparingGrenade = null;
         p.attack = {
           kind: "throw", age: Math.min(delay, grenadeThrow.cue - .001), ...grenadeThrow,
-          crouched: e.cr, raisedFor: e.rf, travel: e.tr, type: e.gt, indoors: e.in ?? remote.inside,
+          raisedFor: e.rf, travel: e.tr, type: e.gt, indoors: e.in ?? remote.inside,
           plan: { origin: { x: e.plan.ox, y: e.plan.oy }, landingX: e.plan.lx, floor: e.plan.fl, arc: e.plan.arc, duration: e.plan.du },
         };
         break;

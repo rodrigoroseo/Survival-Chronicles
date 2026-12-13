@@ -7,15 +7,24 @@ import knifeImage from "../src/inv/sprites/knife.png";
 import crowbarImage from "../src/inv/sprites/crowbar.png";
 import shovelImage from "../src/inv/sprites/shovel.png";
 import { localAimTilt, worldAimHeading } from "./level-aim.js";
-import { inventoryCatalog, startingKits } from "../shared/starting-kit.js";
+import { inventoryCatalog, isUsableItem, startingKits } from "../shared/starting-kit.js";
 import { itemSprite } from "./item-sprites.js";
 import { danteAnimationSources, loadDanteAnimator } from "./dante-animation.js";
+import { groundMeleeAction } from "./dante-sprite-frames.js";
+export { groundMeleeAction };
 
 const useDanteFrames = new URLSearchParams(window.location.search).get("dante-sprites") !== "classicos";
 
 export const knifeAction = { duration: .64, cue: .235 };
 export const grenadeThrow = { duration: .49, cue: .18 };
 export const reloadAction = { duration: 1.1 };
+
+export function meleeActionFor(melee, ground) {
+  const action = ground ? groundMeleeAction : knifeAction;
+  if (inventoryCatalog[melee]?.meleeHands !== 2) return action;
+  const timeScale = 1.35;
+  return { duration: action.duration * timeScale, cue: action.cue * timeScale };
+}
 
 export const characters = [
   { id: "dante", name: "Dante Ribeiro", role: "Armeiro", image: dante },
@@ -43,12 +52,12 @@ const meleeArt = {
 };
 // Âncoras normalizadas nos sprites de inventário, com o cano voltado à esquerda.
 const shortGunArt = {
-  "usp-s": { width: 42, grip: [.83, .85], muzzle: [.025, .24], slide: .43 },
-  p2000: { width: 28, grip: [.79, .86], muzzle: [.045, .25], slide: .44 },
-  "glock-18": { width: 29, grip: [.81, .88], muzzle: [.045, .23], slide: .43 },
+  "usp-s": { width: 47, grip: [.83, .85], muzzle: [.025, .24], slide: .43 },
+  p2000: { width: 31.5, grip: [.79, .86], muzzle: [.045, .25], slide: .44 },
+  "glock-18": { width: 32.5, grip: [.81, .88], muzzle: [.045, .23], slide: .43 },
 };
 const wearableIds = Object.entries(inventoryCatalog).filter(([, item]) =>
-  item.firearm || item.slot === "grenade" || item.slot === "herb" || item.antiviral).map(([id]) => id);
+  item.firearm || item.slot === "grenade" || isUsableItem(item)).map(([id]) => id);
 export const playerImageSources = [
   ...Object.values(meleeArt).map(gear => gear.src),
   ...wearableIds.map(itemSprite),
@@ -96,7 +105,6 @@ function poseFor(player) {
   if (player.turn?.kind === "skid") return player.turn.motion === player.facing ? "run" : "walk";
   if (player.attack?.kind === "knife" || player.attack?.kind === "heal") return "walk";
   if (player.attack?.kind === "throw") {
-    if (player.attack.crouched) return "crouch";
     return player.attack.travel ? "walk" : "idle";
   }
   if (player.crouched) return "crouch";
@@ -234,19 +242,10 @@ function rig(player, time, reduced) {
   const { joints: base, parts, weapon, supportArm } = poses[player.character][pose];
   const skidding = player.turn?.kind === "skid";
   const action = skidding ? null : player.attack;
-  const hasGrenade = !skidding && (action?.kind === "throw" || player.preparingGrenade);
+  const hasGrenade = !skidding && (action?.kind === "throw" || (!player.crouched && player.preparingGrenade));
   const reloading = action?.kind === "reload";
   const handAction = hasGrenade || reloading;
-  const alternate = handAction && pose === "crouch" ? poses[player.character].idle : null;
   const rest = base.map(point => [...point]);
-  if (alternate) {
-    for (const [shoulder, elbow, hand] of [[4, 5, 6], [7, 8, 9]]) {
-      for (const joint of [elbow, hand]) {
-        rest[joint] = base[shoulder].map((v, axis) =>
-          v + alternate.joints[joint][axis] - alternate.joints[shoulder][axis]);
-      }
-    }
-  }
   const joints = rest.map(point => [...point]);
   const center = restsFootCenter(rest, pose);
   const phase = player.gait;
@@ -266,7 +265,7 @@ function rig(player, time, reduced) {
 
   let blade = null;
   if (knife) {
-    blade = knifePose(joints, rest, knife.age);
+    blade = knifePose(joints, rest, knife.age * knifeAction.duration / knife.duration);
   } else if (!reduced && player.grounded && (pose === "walk" || pose === "run")) {
     const run = pose === "run";
     const weight = clamp(Math.abs(stoppingToThrow || player.speed) / (run ? 224 : 92), .16, 1);
@@ -329,7 +328,7 @@ function rig(player, time, reduced) {
 
   const intact = reduced && !knife && !turn && !heldItem && !handAction
     && action?.kind !== "heal" && Math.abs(pitch) < .013 && Math.abs(aiming) < .013 && recoil === 0;
-  return { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming, alternate, reload };
+  return { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming, reload };
 }
 
 function restsFootCenter(rest, pose) {
@@ -429,7 +428,7 @@ export async function createLevelPlayer(loadImage) {
   }
 
   function shortGunPose(pose) {
-    const { weapon } = pose.gun;
+    const { weapon, slide: slideTravel = 0 } = pose.gun;
     const image = items[weapon];
     const { width, grip, muzzle, slide } = shortGunArt[weapon] ?? shortGunArt.p2000;
     const [x, y] = danteFrames.point(pose, "hand");
@@ -438,7 +437,7 @@ export async function createLevelPlayer(loadImage) {
     return { image, x, y, tilt, scale: width / image.width,
       gripX: grip[0] * image.width, gripY: grip[1] * image.height,
       muzzleX: muzzle[0] * image.width, muzzleY: muzzle[1] * image.height,
-      slideY: Math.round(slide * image.height) };
+      slideY: Math.round(slide * image.height), slideTravel };
   }
 
   function muzzle(player, time, reduced) {
@@ -446,7 +445,7 @@ export async function createLevelPlayer(loadImage) {
     if (frame) {
       if (frame.gun) {
         const gun = shortGunPose(frame);
-        const dx = (gun.gripX - gun.muzzleX) * gun.scale;
+        const dx = (gun.gripX - gun.muzzleX) * gun.scale - gun.slideTravel;
         const dy = (gun.muzzleY - gun.gripY) * gun.scale;
         const muzzle = worldPoint(player, rotate([gun.x + dx, gun.y + dy], [gun.x, gun.y], gun.tilt));
         return { ...muzzle, heading: worldAimHeading(gun.tilt, player.facing) };
@@ -473,10 +472,18 @@ export async function createLevelPlayer(loadImage) {
     };
   }
 
+  function flashlightBeam(player, time, reduced) {
+    if (!player.flashlight) return null;
+    const pose = framePose(player, time, reduced);
+    if (pose?.flashlightTilt === undefined) return null;
+    const lens = worldPoint(player, danteFrames.point(pose, "muzzle"));
+    return { ...lens, heading: worldAimHeading(pose.flashlightTilt, player.facing) };
+  }
+
   function grenadeRelease(player, facing) {
     const travel = Math.abs(player.speed) > 8 ? player.speed : 0;
-    const action = { ...grenadeThrow, kind: "throw", age: grenadeThrow.cue, raisedFor: .16, crouched: player.crouched, travel };
-    const throwing = { ...player, attack: action, facing, turn: null, bodyTurn: null };
+    const action = { ...grenadeThrow, kind: "throw", age: grenadeThrow.cue, raisedFor: .16, travel };
+    const throwing = { ...player, attack: action, facing, crouched: false, preparingGrenade: null, turn: null, bodyTurn: null };
     const frame = framePose(throwing, 0, false);
     if (frame) {
       const grip = danteFrames.point(frame, "hand");
@@ -489,25 +496,26 @@ export async function createLevelPlayer(loadImage) {
     };
   }
 
-  function paintShortGun(gun, center, top, bottom) {
+  function paintShortGun(gun, center, top, bottom, recoil = 0) {
     const height = bottom - top;
     paint.save();
     paint.translate(center + gun.x, sole + gun.y);
     paint.rotate(gun.tilt);
+    if (recoil) paint.translate(-recoil, 0);
     paint.scale(-gun.scale, gun.scale);
     paint.drawImage(gun.image, 0, top, gun.image.width, height,
       -gun.gripX, top - gun.gripY, gun.image.width, height);
     paint.restore();
   }
 
-  function paintDanteFrame(pose, center, player) {
+  function paintDanteFrame(pose, center, player, floorY) {
+    danteFrames.drawLegs(paint, pose, center, sole);
     if (pose.gun) {
       const gun = shortGunPose(pose);
       // A mão cobre o cabo. O cano e o ferrolho ficam visíveis acima dos dedos.
-      danteFrames.drawLegs(paint, pose, center, sole);
       paintShortGun(gun, center, gun.slideY, gun.image.height);
       danteFrames.draw(paint, pose, center, sole);
-      paintShortGun(gun, center, 0, gun.slideY);
+      paintShortGun(gun, center, 0, gun.slideY, gun.slideTravel);
       return;
     }
     danteFrames.draw(paint, pose, center, sole);
@@ -517,9 +525,18 @@ export async function createLevelPlayer(loadImage) {
     const progress = Math.min(1, Math.max(0, pose.progress ?? 0));
     if (pose.melee) {
       const gear = equippedMelee[pose.melee] ?? equippedMelee.knife;
+      const twoHands = inventoryCatalog[pose.melee]?.meleeHands === 2;
       const blade = { grip: [x, y], angle: pose.frame.meleeAngle ?? (progress < .36 ? -1.1 : (progress - .36) * 2.6),
-        scale: gear.scale * (pose.track === "meleeTwoHands" ? 1.4 : 1) };
+        scale: gear.scale * (twoHands && pose.frame.meleeAngle !== undefined ? 1.4 : 1) };
+      paint.save();
+      if (pose.track === "groundMeleeOneHand") {
+        // O piso encobre a parte da lâmina que passa do plano de colisão.
+        paint.beginPath();
+        paint.rect(-marginX, -marginY, buffer.width, floorY + marginY);
+        paint.clip();
+      }
       paintBlade(paint, blade, gear);
+      paint.restore();
       if (pose.frame.meleeAngle !== undefined) {
         // As luvas cobrem a empunhadura enquanto a lâmina ou a haste passa por fora.
         const support = danteFrames.point(pose, "supportGrip");
@@ -542,7 +559,8 @@ export async function createLevelPlayer(loadImage) {
     } else if (pose.item) {
       const image = items[pose.item];
       const size = 16 / Math.max(image.width, image.height);
-      paint.drawImage(image, x - image.width * size / 2, y - image.height * size * .77,
+      const gripOffset = pose.track === "grenadeReady" || pose.track === "grenadeThrow" ? .5 : .77;
+      paint.drawImage(image, x - image.width * size / 2, y - image.height * size * gripOffset,
         image.width * size, image.height * size);
     }
   }
@@ -563,10 +581,6 @@ export async function createLevelPlayer(loadImage) {
         lightSide = Math.sign(light.x - x) * player.facing;
       }
     }
-    if (player.attack?.kind === "fire" && player.attack.age < .09) {
-      warmth = Math.max(warmth, .65 * (1 - player.attack.age / .09));
-      lightSide = 1;
-    }
     ctx.save();
     ctx.translate(x - lightSide * player.facing * 10 * warmth, frame.groundTop + 1);
     ctx.scale(1, .22);
@@ -585,7 +599,7 @@ export async function createLevelPlayer(loadImage) {
     paint.clearRect(0, 0, buffer.width, buffer.height);
     paint.save();
     paint.translate(marginX, marginY);
-    if (drawnFrame) paintDanteFrame(drawnFrame, center, player);
+    if (drawnFrame) paintDanteFrame(drawnFrame, center, player, sole + (frame.groundTop - y) / bodyScale);
     else drawLegacy(player, frame, legacy);
     paint.restore();
 
@@ -610,7 +624,7 @@ export async function createLevelPlayer(loadImage) {
   }
 
   function drawLegacy(player, frame, legacy) {
-    const { rest, joints, parts, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming, alternate, reload } = legacy;
+    const { rest, joints, parts, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming, reload } = legacy;
     const atlas = atlases[player.character];
     if (intact) putTile(paint, atlas, parts[0]);
     else for (const part of layers) {
@@ -639,20 +653,21 @@ export async function createLevelPlayer(loadImage) {
         paint.drawImage(image, x - image.width * size / 2, y - image.height * size * .81,
           image.width * size, image.height * size);
       }
-      const source = alternate && part >= 2 && part <= 5 ? alternate : null;
-      const tile = (source?.parts ?? parts)[part + 1];
+      const tile = parts[part + 1];
       if (!tile) continue;
       const [from, to] = bones[part];
       paint.save();
       paint.translate(...joints[from]);
       paint.rotate(boneAngle(joints, from, to) - boneAngle(rest, from, to));
-      const [originX, originY] = (source?.joints ?? rest)[from];
+      const [originX, originY] = rest[from];
       paint.translate(-originX, -originY);
       putTile(paint, atlas, tile);
       paint.restore();
     }
   }
 
-  return { draw, muzzle, eyes, grenadeRelease, itemImage: type => items[type],
-    supportsShortAim: player => player.character === "dante" && Boolean(danteFrames?.supportsShortAim(player)) };
+  return { draw, muzzle, eyes, grenadeRelease, flashlightBeam, itemImage: type => items[type],
+    supportsShortAim: player => player.character === "dante" && Boolean(danteFrames?.supportsShortAim(player)),
+    supportsFlashlight: player => player.character === "dante" && Boolean(danteFrames?.supportsFlashlight),
+    supportsGroundMelee: player => player.character === "dante" && Boolean(danteFrames?.supportsGroundMelee) };
 }

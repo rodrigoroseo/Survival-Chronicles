@@ -3,6 +3,8 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const wrap = angle => ((angle + Math.PI) % turn + turn) % turn - Math.PI;
 
 export const aimDrawTime = .12;
+export const shotAccuracyRecovery = .8;
+export const shortAimLimits = { up: -Math.PI / 2, down: 5 * Math.PI / 12 };
 export const headingDifference = (current, target) => wrap(target - current);
 export const worldAimHeading = (tilt, facing) => facing > 0 ? tilt : Math.PI - tilt;
 export const localAimTilt = (heading, facing) => Math.atan2(Math.sin(heading), Math.cos(heading) * facing);
@@ -42,8 +44,13 @@ export function shotTravel(originY, direction, floor) {
   return descent > .01 ? clamp((floor - originY) / descent, 0, 750) : 750;
 }
 
-export function aimSpread(movement) {
-  return .008 + movement * .064;
+export function isGroundMeleeAngle(dx, dy) {
+  return dy > 0 && dy >= Math.abs(dx);
+}
+
+export function aimSpread(movement, shotRecovery = 0) {
+  const unsettled = clamp(shotRecovery / shotAccuracyRecovery, 0, 1);
+  return .008 + movement * .064 + .21 * unsettled ** 1.5;
 }
 
 export function shotDirection(angle, spread, random = Math.random) {

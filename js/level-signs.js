@@ -17,16 +17,16 @@ const entranceSigns = [
     x: 1154, y: 566, width: 230, material: "metal", tilt: -.012,
     instructions: [
       { keys: ["E"], text: "Toque: trocar erva", hint: "Segure: curar" },
-      { keys: ["Q"], text: "Toque: trocar granada", hint: "Segure: preparar" },
-      { mouse: "left", text: "Com Q: arremessar", hint: "Solte Q para cancelar" },
+      { keys: ["Q"], text: "Toque: trocar granada", hint: "Em pé, segure para preparar" },
+      { mouse: "left", text: "Com Q: arremessar", hint: "Solte Q ou agache para cancelar" },
     ],
   },
   {
     x: 782, y: 543, width: 143, material: "metal", tilt: .016,
     instructions: [
-      { mouse: "right", text: "Mirar" },
+      { mouse: "right", text: "Mirar em pé" },
       { mouse: "left", text: "Atirar / Golpear" },
-      { keys: ["R"], text: "Recarregar" },
+      { keys: ["R"], text: "Recarregar em pé" },
     ],
   },
   {

@@ -21,12 +21,13 @@ const side = (value) => (typeof value === "number" && value < 0 ? -1 : 1);
 
 // O servidor nunca confia no formato recebido: cada campo é limitado antes de ser repassado.
 function cleanState(data) {
+  const crouched = data.c === true;
   return {
     x: number(data.x, -400, 60000), v: number(data.v, -900, 900), i: Math.sign(number(data.i, -1, 1)),
-    r: data.r === true, c: data.c === true, a: data.a === true,
+    r: data.r === true, c: crouched, a: data.a === true, la: !crouched && data.a !== true && data.la === true,
     wh: number(data.wh, -7, 7), lh: number(data.lh, -7, 7), lt: number(data.lt, -7, 7),
     tf: side(data.tf), f: side(data.f), in: data.in === true,
-    pg: GRENADES.has(data.pg) ? data.pg : "", w: FIREARMS.has(data.w) ? data.w : "usp-s",
+    pg: !crouched && GRENADES.has(data.pg) ? data.pg : "", w: FIREARMS.has(data.w) ? data.w : "usp-s",
   };
 }
 
@@ -38,14 +39,15 @@ function cleanEvent(data, lastState) {
       return { e: "fire", f, ox: number(data.ox, -400, 60000), oy: number(data.oy, -2000, 4000),
         dir: number(data.dir, -7, 7), hd: number(data.hd, -7, 7), in: indoors };
     case "knife":
-      return { e: "knife", f, melee: MELEE.has(data.melee) ? data.melee : undefined };
+      return { e: "knife", f, melee: MELEE.has(data.melee) ? data.melee : undefined, ground: data.ground === true };
     case "reload":
-      return { e: data.e, f };
+      return lastState?.c ? null : { e: data.e, f };
     case "heal":
       return { e: "heal", f, item: HEALING_ITEMS.has(data.item) ? data.item : "green-herb" };
     case "throw": {
+      if (lastState?.c || data.cr === true) return null;
       const plan = data.plan && typeof data.plan === "object" ? data.plan : {};
-      return { e: "throw", f, gt: GRENADES.has(data.gt) ? data.gt : "frag-grenade", cr: data.cr === true,
+      return { e: "throw", f, gt: GRENADES.has(data.gt) ? data.gt : "frag-grenade",
         rf: number(data.rf, 0, 4), tr: number(data.tr, -900, 900), in: indoors,
         plan: { ox: number(plan.ox, -400, 60000), oy: number(plan.oy, -2000, 4000), lx: number(plan.lx, -400, 60000),
           fl: number(plan.fl, -2000, 4000), arc: number(plan.arc, 0, 400), du: number(plan.du, .1, 4, 1) } };

@@ -43,6 +43,33 @@ const nightGrades = {
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const rgba = (rgb, alpha) => `rgba(${rgb},${alpha})`;
+const flashlightRgb = [222, 235, 215];
+
+function createFlashlightCone() {
+  const image = document.createElement("canvas");
+  image.width = 256;
+  image.height = 128;
+  const paint = image.getContext("2d");
+  const pixels = paint.createImageData(image.width, image.height);
+  const [red, green, blue] = flashlightRgb;
+  for (let x = 0; x < image.width; x++) {
+    const progress = x / (image.width - 1);
+    const spread = .028 + .972 * progress;
+    const brightness = (.55 + .45 * Math.min(1, progress / .14)) * (1 - progress) ** 1.4;
+    for (let y = 0; y < image.height; y++) {
+      const distance = Math.abs((y + .5) / image.height * 2 - 1) / spread;
+      const edge = clamp((distance - .18) / .82, 0, 1);
+      const intensity = brightness * (1 - edge ** 2 * (3 - 2 * edge));
+      const i = (y * image.width + x) * 4;
+      pixels.data[i] = red;
+      pixels.data[i + 1] = green;
+      pixels.data[i + 2] = blue;
+      pixels.data[i + 3] = intensity * 153;
+    }
+  }
+  paint.putImageData(pixels, 0, 0);
+  return image;
+}
 
 export function createLevelLighting(gameplay, dividers, foreground, sprites) {
   const cache = new WeakMap();
@@ -51,6 +78,7 @@ export function createLevelLighting(gameplay, dividers, foreground, sprites) {
   const foregroundLanterns = foreground.filter(([name]) => name === "lantern");
   const shadeLayer = document.createElement("canvas");
   const shadowPaint = shadeLayer.getContext("2d");
+  let flashlightCone;
   const smoke = document.createElement("canvas");
   smoke.width = 96;
   smoke.height = 96;
@@ -191,7 +219,7 @@ export function createLevelLighting(gameplay, dividers, foreground, sprites) {
 
     shadowPaint.globalCompositeOperation = "destination-out";
     for (const light of lights) {
-      if (light.layer === "near") continue;
+      if (light.layer === "near" || light.kind === "muzzle") continue;
       const radius = light.radius * .88;
       oval(shadowPaint, light.x, light.y + radius * .26, radius * .84, radius * 1.12, [
         [0, "#000e"], [.42, "#0009"], [1, "#0000"],
@@ -244,6 +272,13 @@ export function createLevelLighting(gameplay, dividers, foreground, sprites) {
     for (const light of lights) {
       if (light.layer !== layer) continue;
       const { x, y, radius, rgb, core, intensity, kind } = light;
+      if (kind === "muzzle") {
+        oval(ctx, x, y + radius * .12, radius, radius * .84, [
+          [0, rgba("255,194,126", .31 * intensity)], [.38, rgba("255,162,95", .145 * intensity)],
+          [1, rgba("255,148,86", 0)],
+        ]);
+        continue;
+      }
       const window = kind === "window";
       const distant = layer === "near";
       const spread = window ? .9 : 1;
@@ -273,5 +308,37 @@ export function createLevelLighting(gameplay, dividers, foreground, sprites) {
     ctx.restore();
   }
 
-  return { grade, collect, shade, glow };
+  function flashlights(ctx, frame, beams) {
+    if (!beams.length) return;
+    const reach = frame.indoors ? 425 : 575;
+    const halfWidth = reach * .24;
+    const tone = flashlightRgb.join(",");
+    flashlightCone ??= createFlashlightCone();
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    for (const beam of beams) {
+      const x = beam.x - frame.cameraX, y = beam.y - frame.cameraY;
+      const down = Math.sin(beam.heading);
+      const floorDistance = down > 0 ? (frame.groundTop - y) / down : Infinity;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, frame.width, frame.groundTop);
+      ctx.clip();
+      ctx.translate(x, y);
+      ctx.rotate(beam.heading);
+      ctx.drawImage(flashlightCone, 0, -halfWidth, reach, halfWidth * 2);
+      ctx.restore();
+      if (floorDistance > 0 && floorDistance < reach) {
+        const strength = 1 - floorDistance / reach;
+        const spot = clamp(floorDistance * .17 / down, 20, 115);
+        oval(ctx, x + Math.cos(beam.heading) * floorDistance, frame.groundTop - 1, spot, 7 + spot * .09, [
+          [0, rgba(tone, .58 * strength)], [.5, rgba(tone, .27 * strength)], [1, rgba(tone, 0)],
+        ]);
+      }
+      oval(ctx, x, y, 16, 13, [[0, rgba(tone, .64)], [.4, rgba(tone, .27)], [1, rgba(tone, 0)]]);
+    }
+    ctx.restore();
+  }
+
+  return { grade, collect, shade, glow, flashlights };
 }
