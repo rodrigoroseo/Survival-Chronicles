@@ -58,6 +58,7 @@ function initializeLobby() {
   }
 
   function displayCharacter(id) {
+    window.SCLobbyInventory.select(id);
     if (selected === id) return;
     selected = id;
     const character = characters[id];
@@ -66,7 +67,6 @@ function initializeLobby() {
     characterName.textContent = character.name;
     characterRole.textContent = character.role;
     inventory.dataset.character = id;
-    window.SCLobbyInventory.select(id);
     for (const portrait of portraits) portrait.setAttribute("aria-pressed", String(portrait.dataset.character === id));
   }
 

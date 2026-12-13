@@ -134,28 +134,7 @@ html, body {
 
 .level-sidebar { grid-column: 3; justify-self: end; display: grid; justify-items: end; min-width: 0; }
 .level-actions { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: .5rem; pointer-events: auto; }
-.level-actions a, #level-character {
-  padding: .46rem .75rem;
-  color: inherit;
-  border: 1px solid #806052;
-  background: #25181de8;
-  text-decoration: none;
-}
-#level-character {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: .43rem;
-  min-width: 7.5rem;
-  font: inherit;
-  cursor: var(--cursor-pointer);
-  background: linear-gradient(165deg, #42302b, #211518 72%);
-  box-shadow: inset 0 0 0 1px #1a1215, 0 2px 5px #0a080bd6;
-}
-#level-character svg { width: 1rem; height: 1rem; color: #c3916d; flex: none; }
-#back-to-title svg { display: none; }
 #level-character:disabled { opacity: .5; cursor: var(--cursor-disabled); }
-.level-actions a:hover, #level-character:hover:not(:disabled) { border-color: #d28a70; }
 .level-actions :focus-visible { outline: 2px solid #f0b48e; outline-offset: 2px; }
 .level-status { position: absolute; inset: 45% 1rem auto; margin: 0; text-align: center; }
 
@@ -178,20 +157,6 @@ html, body {
 #level-inventory .inventory-grid { cursor: var(--cursor-default); }
 #level-inventory.is-moving { cursor: var(--cursor-grip-closed); }
 
-@media (max-width: 1120px) {
-  #level-character, #back-to-title {
-    box-sizing: border-box;
-    display: grid;
-    place-items: center;
-    min-width: 0;
-    width: 2.25rem;
-    height: 2.25rem;
-    padding: .24rem;
-  }
-  :is(#level-character, #back-to-title) span { display: none; }
-  #back-to-title svg { display: block; width: 1.1rem; height: 1.1rem; }
-}
-
 @media (max-width: 940px) {
   .level-toolbar { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--level-title-row) auto; }
   .level-toolbar h1, .level-sidebar { grid-column: 1; }
@@ -201,12 +166,10 @@ html, body {
 @media (max-width: 560px) {
   .level-sidebar { max-width: calc(100vw - 2 * var(--level-edge) - min(61vw, 17rem) - .4rem); }
   .level-actions { gap: .22rem; }
-  .level-actions :is(.ui-fullscreen[data-fullscreen], .game-icon, #level-character, #back-to-title) {
+  .level-actions :is(.ui-fullscreen[data-fullscreen], .game-icon) {
     box-sizing: border-box;
-    min-width: 0;
-    width: 1.8rem;
     height: 1.83rem;
     padding: .22rem;
+    gap: .22rem;
   }
-  .level-actions .ui-fullscreen-icon { width: .9rem; }
 }

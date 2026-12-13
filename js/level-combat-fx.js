@@ -5,7 +5,7 @@ const tau = Math.PI * 2;
 export function createLevelCombatFX() {
   let shots = [];
 
-  function fire(origin, direction, floor, weaponAngle = direction) {
+  function fire(origin, direction, floor, weaponAngle = direction, indoors = false) {
     const dx = Math.cos(direction);
     const dy = Math.sin(direction);
     const travel = shotTravel(origin.y, direction, floor);
@@ -13,7 +13,7 @@ export function createLevelCombatFX() {
       speed: 27 + Math.random() * 94,
       angle: -Math.random() * Math.PI,
     }));
-    shots.push({ ...origin, dx, dy, travel, flashAngle: weaponAngle, sparks, age: 0 });
+    shots.push({ ...origin, dx, dy, travel, flashAngle: weaponAngle, sparks, age: 0, indoors });
   }
 
   function step(delta) {
@@ -22,7 +22,8 @@ export function createLevelCombatFX() {
   }
 
   function draw(ctx, frame) {
-    for (const { x, y, dx, dy, travel, flashAngle, age, sparks } of shots) {
+    for (const { x, y, dx, dy, travel, flashAngle, age, sparks, indoors } of shots) {
+      if (indoors !== Boolean(frame.indoors)) continue;
       const originX = x - frame.cameraX;
       const originY = y - frame.cameraY;
       const angle = Math.atan2(dy, dx);

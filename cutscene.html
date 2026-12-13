@@ -58,11 +58,7 @@
       </div>
     </section>
     <header class="cutscene-toolbar">
-      <a id="back-to-title" data-back-page="lobby" href="lobby.html">Voltar ao lobby</a>
-      <div class="cutscene-controls">
-        <button type="button" data-audio-options title="Configurações (P)" aria-keyshortcuts="P" data-game-shortcut="P"><span aria-hidden="true">⚙</span> Configurações</button>
-        <button class="ui-fullscreen" type="button" data-fullscreen aria-pressed="false" aria-label="Entrar em tela cheia" title="Entrar em tela cheia"><span class="ui-fullscreen-icon" aria-hidden="true"></span></button>
-      </div>
+      <a class="game-icon" id="back-to-title" data-back-page="lobby" href="lobby.html" title="Voltar ao lobby (Esc)" aria-label="Voltar ao lobby" aria-keyshortcuts="Escape" data-game-shortcut="Escape"><span class="game-back-icon" aria-hidden="true"></span><kbd class="shortcut-hint" aria-hidden="true">Esc</kbd></a>
       <aside class="cutscene-vote" id="cutscene-vote" aria-label="Votação da sala" hidden>
         <div class="cutscene-vote-row">
           <label>
@@ -73,6 +69,19 @@
         </div>
         <small id="cutscene-vote-detail"></small>
       </aside>
+      <div class="cutscene-controls">
+        <button class="game-icon" id="cutscene-pause" type="button" aria-label="Pausar cutscene" aria-keyshortcuts="Space" title="Pausar (Espaço)" hidden>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4h3v16H7zm7 0h3v16h-3z"/></svg><kbd class="shortcut-hint" aria-hidden="true">Espaço</kbd>
+        </button>
+        <button class="game-icon" id="cutscene-sound" type="button" aria-label="Ativar som" aria-keyshortcuts="V" data-game-shortcut="V" title="Ativar som (V)" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zm13 0a4.5 4.5 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg><kbd class="shortcut-hint" aria-hidden="true">V</kbd>
+        </button>
+        <button class="game-icon" type="button" data-audio-options aria-label="Configurações" title="Configurações (P)" aria-keyshortcuts="P" data-game-shortcut="P">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m10 3-.7 2.5-1.5.9-2.5-.7-1.9 3.2 1.9 1.8v1.7L3.4 14l1.9 3.2 2.5-.7 1.5.9.7 2.6h3.8l.6-2.6 1.5-.9 2.6.7 1.9-3.2-1.9-1.6v-1.7L20.4 9l-1.9-3.3-2.5.7-1.5-.9-.7-2.5z"/><circle cx="12" cy="11.5" r="3.1"/></svg>
+          <kbd class="shortcut-hint" aria-hidden="true">P</kbd>
+        </button>
+        <button class="ui-fullscreen" type="button" data-fullscreen aria-pressed="false" aria-label="Entrar em tela cheia" title="Entrar em tela cheia"><span class="ui-fullscreen-icon" aria-hidden="true"></span></button>
+      </div>
     </header>
     <section class="cutscene-overlay" id="cutscene-overlay" aria-label="Controles da cutscene">
       <div class="cutscene-card" data-game-frame>
@@ -84,8 +93,6 @@
         </div>
       </div>
     </section>
-    <button class="cutscene-pause" id="cutscene-pause" type="button" hidden>Pausar</button>
-    <button class="cutscene-sound" id="cutscene-sound" type="button" hidden>Ativar som</button>
   </main>
 </body>
 </html>

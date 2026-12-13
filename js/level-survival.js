@@ -1,4 +1,4 @@
-import { createStartingItems, inventoryCatalog, startingKits } from "../shared/starting-kit.js";
+import { createStartingItems, equipmentSlot, inventoryCatalog, startingKits } from "../shared/starting-kit.js";
 
 const shortcutStorage = character => `sc_weapon_shortcuts_${character}`;
 
@@ -13,7 +13,28 @@ function loadShortcuts(character, primary) {
   return { 1: primary };
 }
 
-export function createSurvivalState(character) {
+const loadoutKey = (roomCode, character) => `sc_loadout_${roomCode}_${character}`;
+
+export function startingEquipment(character, roomCode) {
+  const kit = startingKits[character];
+  const equipment = { weapon: kit.weapon, melee: kit.melee, herb: kit.herb, grenade: kit.grenades[0] };
+  if (!roomCode) return equipment;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(loadoutKey(roomCode, character)));
+    for (const item of createStartingItems(character)) {
+      const slot = equipmentSlot(item);
+      if (slot && saved?.[slot] === item.type) equipment[slot] = item.type;
+    }
+  } catch {}
+  return equipment;
+}
+
+export function saveStartingEquipment(roomCode, character, equipment) {
+  if (!roomCode) return;
+  try { sessionStorage.setItem(loadoutKey(roomCode, character), JSON.stringify(equipment)); } catch {}
+}
+
+export function createSurvivalState(character, roomCode) {
   const kit = startingKits[character];
   const inventory = createStartingItems(character);
   const magazines = { [kit.weapon]: 12 };
@@ -21,7 +42,7 @@ export function createSurvivalState(character) {
     health: 100, stamina: 100, armor: 100, infection: 0,
     exhausted: false, staminaDelay: 0,
     character, kit, inventory, capacity: 12,
-    weapon: kit.weapon, herb: kit.herb, grenade: kit.grenades[0],
+    ...startingEquipment(character, roomCode),
     shortcuts: loadShortcuts(character, kit.weapon),
     get loaded() { return magazines[this.weapon] ?? 0; },
     set loaded(rounds) { magazines[this.weapon] = rounds; },
@@ -65,7 +86,14 @@ export function cycleConsumable(state, slot) {
 export function consumeItem(state, item) {
   if (item.quantity <= 0) return false;
   item.quantity--;
-  if (!equippedConsumable(state, item.slot)) cycleConsumable(state, item.slot);
+  if (item.slot && !equippedConsumable(state, item.slot)) cycleConsumable(state, item.slot);
+  return true;
+}
+
+export function equipItem(state, item) {
+  const slot = equipmentSlot(item);
+  if (!slot || !state.inventory.includes(item) || item.quantity <= 0) return false;
+  state[slot] = item.type;
   return true;
 }
 

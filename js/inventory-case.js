@@ -1,9 +1,12 @@
 import { itemSprite } from "./item-sprites.js";
 
-export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => null, equipped = () => false } = {}) {
+export function createInventoryCase(inventoryCase, {
+  play, hotkeyFor = () => null, equipped = () => false, actionsFor = () => [],
+} = {}) {
   const inventoryGrid = inventoryCase.querySelector(".inventory-grid");
   const dropPreview = inventoryCase.querySelector(".inventory-drop");
   const sortLatch = inventoryCase.querySelector(".inventory-sort-latch");
+  const rotateLatch = inventoryCase.querySelector(".inventory-rotate-latch");
   const inventoryColumns = 10;
   const inventoryRows = 7;
   const inventorySlots = Array.from({ length: inventoryColumns * inventoryRows }, (_, index) => ({
@@ -39,8 +42,14 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
   inventoryGrid.prepend(...inventoryCells);
 
   let activeItems = [];
-
+  let selectedItem = null;
   let drag = null;
+  let menuItem = null;
+  const menu = document.createElement("div");
+  menu.className = "inventory-context";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("popover", "manual");
+  inventoryCase.append(menu);
 
   function positionItem(element, { column, row, width, height }) {
     element.style.setProperty("--item-column", column + 1);
@@ -48,6 +57,79 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
     element.style.setProperty("--item-width", width);
     element.style.setProperty("--item-height", height);
   }
+
+  function orientItem(element, turns = 0) {
+    element.style.setProperty("--item-turn", `${turns * 90}deg`);
+    element.classList.toggle("is-quarter-turned", turns % 2 !== 0);
+  }
+
+  function selectItem(item, audible = false) {
+    selectedItem?.button.classList.remove("is-selected");
+    selectedItem = item;
+    item?.button.classList.add("is-selected");
+    rotateLatch.disabled = !item || item.width === item.height;
+    if (audible && item) play?.("select");
+  }
+
+  function closeMenu(restoreFocus = false) {
+    if (!menuItem) return false;
+    const item = menuItem;
+    menuItem = null;
+    menu.hidePopover();
+    if (restoreFocus && item.button.isConnected) item.button.focus({ preventScroll: true });
+    return true;
+  }
+
+  function openMenu(event, item) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (drag) clearDrag();
+    closeMenu();
+    selectItem(item, true);
+    const actions = actionsFor(item);
+    if (!actions.length || inventoryCase.inert) return;
+    menu.replaceChildren();
+    menu.setAttribute("aria-label", item.name);
+    for (const { label, run, unavailable } of actions) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.setAttribute("aria-disabled", String(Boolean(unavailable)));
+      button.textContent = label;
+      if (unavailable) button.title = unavailable;
+      button.addEventListener("click", () => {
+        if (unavailable) return;
+        closeMenu(true);
+        if (run()) play?.("click");
+      });
+      menu.append(button);
+    }
+    const bounds = item.button.getBoundingClientRect();
+    const pointer = event.type === "contextmenu" && (event.clientX || event.clientY);
+    const x = pointer ? event.clientX : bounds.left + bounds.width / 2;
+    const y = pointer ? event.clientY : bounds.bottom;
+    menuItem = item;
+    menu.showPopover();
+    const padding = 8;
+    menu.style.left = `${Math.max(padding, Math.min(x, innerWidth - menu.offsetWidth - padding))}px`;
+    menu.style.top = `${Math.max(padding, Math.min(y, innerHeight - menu.offsetHeight - padding))}px`;
+    (menu.querySelector("[aria-disabled=false]") ?? menu.firstElementChild).focus({ preventScroll: true });
+  }
+
+  document.addEventListener("pointerdown", event => {
+    if (!menu.contains(event.target)) closeMenu();
+  }, true);
+  window.addEventListener("blur", () => closeMenu());
+  menu.addEventListener("keydown", event => {
+    const keys = ["ArrowUp", "ArrowDown", "Home", "End"];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [...menu.children];
+    const index = buttons.indexOf(document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+      : (index + buttons.length + (event.key === "ArrowDown" ? 1 : -1)) % buttons.length;
+    buttons[next]?.focus();
+  });
 
   function containsCell(item, column, row) {
     return column >= item.column && column < item.column + item.width
@@ -64,9 +146,9 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
     });
   }
 
-  function itemFits(item, { column, row }, placedItems = activeItems) {
-    const right = column + item.width;
-    const bottom = row + item.height;
+  function itemFits(item, { column, row, width = item.width, height = item.height }, placedItems = activeItems) {
+    const right = column + width;
+    const bottom = row + height;
     return column >= 0 && right <= inventoryColumns && row >= 0 && bottom <= inventoryRows
       && !placedItems.some((other) => other !== item && (other.quantity ?? 1) > 0
         && column < other.column + other.width && right > other.column
@@ -74,7 +156,10 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
   }
 
   function updateItem(item) {
-    positionItem(item.button, item);
+    if (item !== drag?.item) {
+      positionItem(item.button, item);
+      orientItem(item.button, item.turns);
+    }
     const number = hotkeyFor(item);
     const quantity = item.quantity > 1 ? `, ${item.quantity} unidades` : "";
     const shortcut = number === null ? "" : `, atalho ${number}`;
@@ -89,17 +174,36 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
     const badge = item.button.querySelector(".inventory-shortcut");
     badge.hidden = number === null;
     badge.textContent = number;
-    if (number !== null) item.button.setAttribute("aria-keyshortcuts", number);
+    const keys = [item.width !== item.height && "Q E", number].filter(Boolean).join(" ");
+    if (keys) item.button.setAttribute("aria-keyshortcuts", keys);
     else item.button.removeAttribute("aria-keyshortcuts");
   }
 
-  function placeItem(item, { column, row }) {
-    item.column = column;
-    item.row = row;
+  function placeItem(item, position) {
+    Object.assign(item, position);
     updateItem(item);
     refreshCells();
     play?.("click");
   }
+
+  function rotateItem(direction, item = selectedItem) {
+    if (!item || item.quantity <= 0) return;
+    const from = drag?.item === item ? drag : item;
+    if (from.width === from.height) return;
+    const orientation = { width: from.height, height: from.width, turns: ((from.turns ?? 0) + direction + 4) % 4 };
+    if (from === drag) {
+      const { gripX, gripY, width, height } = drag;
+      Object.assign(drag, orientation, direction > 0
+        ? { gripX: height - gripY, gripY: gripX }
+        : { gripX: gripY, gripY: width - gripX });
+      paintDrag();
+      play?.("click");
+    } else if (itemFits(item, { ...item, ...orientation })) {
+      placeItem(item, orientation);
+    }
+  }
+
+  rotateLatch.addEventListener("click", () => rotateItem(1));
 
   sortLatch.addEventListener("click", () => {
     if (drag) clearDrag();
@@ -133,8 +237,16 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
     item.button = button;
     updateItem(item);
     button.addEventListener("pointerdown", (event) => startDrag(event, item));
+    button.addEventListener("focus", () => selectItem(item));
+    button.addEventListener("click", (event) => selectItem(item, event.detail === 0));
+    button.addEventListener("contextmenu", event => openMenu(event, item));
     button.addEventListener("keydown", (event) => {
+      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        openMenu(event, item);
+        return;
+      }
       if (drag && event.key === "Escape") {
+        event.preventDefault();
         event.stopPropagation();
         clearDrag();
         return;
@@ -151,6 +263,8 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
 
   function refresh() {
     if (drag && drag.item.quantity === 0) clearDrag();
+    if (menuItem?.quantity <= 0) closeMenu();
+    if (selectedItem?.quantity <= 0) selectItem(null);
     for (const item of activeItems) {
       if (item.quantity <= 0) {
         item.button?.remove();
@@ -164,7 +278,9 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
   }
 
   function setItems(items, character) {
+    closeMenu();
     if (drag) clearDrag();
+    selectItem(null);
     activeItems.forEach(item => item.button?.remove());
     inventoryCase.dataset.character = character;
     activeItems = items;
@@ -178,34 +294,56 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
 
   function startDrag(event, item) {
     if (event.button !== 0 || drag) return;
+    selectItem(item, true);
+    item.button.focus({ preventScroll: true });
     const first = inventoryCells[0].getBoundingClientRect();
     const diagonal = inventoryCells[inventoryColumns + 1].getBoundingClientRect();
+    const cellWidth = diagonal.left - first.left;
+    const cellHeight = diagonal.top - first.top;
     drag = {
       item,
       pointerId: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      cellWidth: diagonal.left - first.left,
-      cellHeight: diagonal.top - first.top,
+      first,
+      cellWidth, cellHeight,
+      width: item.width, height: item.height, turns: item.turns ?? 0,
+      gripX: (event.clientX - first.left) / cellWidth - item.column,
+      gripY: (event.clientY - first.top) / cellHeight - item.row,
       scale: inventoryGrid.getBoundingClientRect().width / inventoryGrid.offsetWidth,
     };
     item.button.setPointerCapture(event.pointerId);
     item.button.classList.add("is-dragging");
-    positionItem(dropPreview, item);
-    dropPreview.hidden = false;
+    paintDrag();
   }
 
-  function dropTarget(event) {
+  function dropTarget() {
     return {
-      column: drag.item.column + Math.round((event.clientX - drag.x) / drag.cellWidth),
-      row: drag.item.row + Math.round((event.clientY - drag.y) / drag.cellHeight),
+      column: Math.round((drag.x - drag.first.left) / drag.cellWidth - drag.gripX),
+      row: Math.round((drag.y - drag.first.top) / drag.cellHeight - drag.gripY),
+      width: drag.width, height: drag.height, turns: drag.turns,
     };
   }
 
-  function canDrop(event, target) {
+  function canDrop(target) {
     const bounds = inventoryGrid.getBoundingClientRect();
-    return itemFits(drag.item, target) && event.clientX >= bounds.left && event.clientX < bounds.right
-      && event.clientY >= bounds.top && event.clientY < bounds.bottom;
+    return itemFits(drag.item, target) && drag.x >= bounds.left && drag.x < bounds.right
+      && drag.y >= bounds.top && drag.y < bounds.bottom;
+  }
+
+  function paintDrag() {
+    const { item, x, y, first, cellWidth, cellHeight, gripX, gripY, width, height, scale, turns } = drag;
+    const style = item.button.style;
+    style.setProperty("--drag-x", `${(x - first.left - gripX * cellWidth) / scale + 1}px`);
+    style.setProperty("--drag-y", `${(y - first.top - gripY * cellHeight) / scale + 1}px`);
+    style.setProperty("--drag-width", `${width * cellWidth / scale - 2}px`);
+    style.setProperty("--drag-height", `${height * cellHeight / scale - 2}px`);
+    orientItem(item.button, turns);
+    const target = dropTarget();
+    const valid = canDrop(target);
+    item.button.dataset.valid = String(valid);
+    dropPreview.hidden = !valid;
+    if (valid) positionItem(dropPreview, target);
   }
 
   function clearDrag() {
@@ -215,29 +353,31 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
     item.button.classList.remove("is-dragging");
     item.button.style.removeProperty("--drag-x");
     item.button.style.removeProperty("--drag-y");
+    item.button.style.removeProperty("--drag-width");
+    item.button.style.removeProperty("--drag-height");
+    orientItem(item.button, item.turns);
     delete item.button.dataset.valid;
     if (item.button.hasPointerCapture(pointerId)) item.button.releasePointerCapture(pointerId);
   }
 
   inventoryGrid.addEventListener("pointermove", (event) => {
     if (drag?.pointerId !== event.pointerId) return;
-    const { item, x, y, scale } = drag;
-    item.button.style.setProperty("--drag-x", `${(event.clientX - x) / scale}px`);
-    item.button.style.setProperty("--drag-y", `${(event.clientY - y) / scale}px`);
-    const target = dropTarget(event);
-    const valid = canDrop(event, target);
-    item.button.dataset.valid = String(valid);
-    dropPreview.hidden = !valid;
-    if (valid) positionItem(dropPreview, { ...item, ...target });
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    paintDrag();
   });
 
   inventoryGrid.addEventListener("pointerup", (event) => {
     if (drag?.pointerId !== event.pointerId) return;
-    const target = dropTarget(event);
-    const valid = canDrop(event, target);
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    const target = dropTarget();
+    const valid = canDrop(target);
     const { item } = drag;
     clearDrag();
-    if (valid) placeItem(item, target);
+    if (valid && (item.column !== target.column || item.row !== target.row || (item.turns ?? 0) !== target.turns)) {
+      placeItem(item, target);
+    }
   });
 
   function cancelPointer(event) {
@@ -277,6 +417,7 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
   inventoryGrid.addEventListener("click", (event) => {
     const cell = event.target;
     if (!cell.matches(".inventory-cell") || cell.getAttribute("aria-disabled") === "true") return;
+    selectItem(null);
     play?.("click");
     cellFlashes.get(cell)?.cancel();
     cellFlashes.set(cell, cell.animate([
@@ -284,6 +425,10 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
       { backgroundColor: "#b0b6bb18", boxShadow: "inset 0 0 0 1px #969fa4a0", offset: .36 },
       {},
     ], { duration: 280, easing: "ease-out" }));
+  });
+
+  inventoryCase.addEventListener("click", event => {
+    if (!event.target.closest("button, .inventory-context")) selectItem(null);
   });
 
   inventoryCase.addEventListener("pointermove", (event) => {
@@ -296,9 +441,32 @@ export function createInventoryCase(inventoryCase, { play, hotkeyFor = () => nul
     inventoryCase.style.removeProperty("--light-x");
     inventoryCase.style.removeProperty("--light-y");
   });
+  function inUse(target) {
+    return !inventoryCase.hidden && Boolean(drag || menuItem || inventoryCase.matches(":hover")
+      || target?.matches?.(":focus-visible") && inventoryCase.contains(target));
+  }
+
   return {
     setItems, refresh,
-    cancelDrag() { if (drag) clearDrag(); },
+    inUse,
+    rotateKey(event) {
+      if ((event.code !== "KeyQ" && event.code !== "KeyE") || !inUse(event.target)
+        || event.ctrlKey || event.metaKey || event.altKey || event.isComposing
+        || event.target?.closest?.("input, textarea, select, [contenteditable=true]")) return false;
+      event.preventDefault();
+      if (!event.repeat) rotateItem(event.code === "KeyQ" ? -1 : 1, drag?.item ?? selectedItem);
+      return true;
+    },
+    dismissMenuKey(event) {
+      if (!menuItem) return false;
+      if (event.key === "Escape" || event.key === "Tab") {
+        closeMenu(true);
+        event.preventDefault();
+        return true;
+      }
+      return menu.contains(event.target) && !["KeyQ", "KeyE"].includes(event.code);
+    },
+    cancelDrag() { closeMenu(); if (drag) clearDrag(); },
     itemAt(target) {
       const button = target?.closest?.(".inventory-item");
       return button && activeItems.find(item => item.quantity > 0 && item.button === button);

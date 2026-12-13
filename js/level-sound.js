@@ -10,10 +10,12 @@ import maleBreath from "../src/levels/male-heavy-breathing.mp3";
 import femaleBreath from "../src/levels/female-heavy-breathing.mp3";
 import radioBeepTrack from "../src/levels/radio-beep.mp3";
 import { soften } from "./level-aim.js";
+import { doorAcoustics } from "./level-acoustics.js";
 
 const settings = window.SCAudioSettings;
+const rain = { audio: document.getElementById("level-rain"), track: rainTrack, channel: "effects", gain: .12 };
 const loops = [
-  { audio: document.getElementById("level-rain"), track: rainTrack, channel: "effects", gain: .12 },
+  rain,
   { audio: document.getElementById("level-music"), track: musicTrack, channel: "music", gain: .23 },
 ];
 for (const { audio, track } of loops) audio.src = track;
@@ -25,7 +27,7 @@ const cues = {
   heavy: { track: heavyTrack, start: .551, end: .785, gain: .38 },
   aim: { track: aimTrack, start: .801, end: .985, gain: .34 },
   reload: { track: aimTrack, start: .801, end: .985, gain: .37 },
-  radioBeep: { track: radioBeepTrack, start: 0, end: Infinity, gain: .42 },
+  radioBeep: { track: radioBeepTrack, start: 0, end: Infinity, gain: .095 },
 };
 const fallbackBeep = new Audio(radioBeepTrack);
 fallbackBeep.preload = "auto";
@@ -53,15 +55,24 @@ let breathLevel = 0;
 let breath = breathing[0];
 let context;
 let effectsBus;
+let rainLowPass;
+let rainMix = 1;
+let rainCutoff = 18000;
 let visibleFrame = !new URLSearchParams(location.search).has("preload");
 let suspended = false;
-let indoors = false;
 
 function unlock() {
   if (!context && AudioContextType) {
     context = new AudioContextType();
     effectsBus = context.createGain();
     effectsBus.connect(context.destination);
+    try {
+      const rainSource = context.createMediaElementSource(rain.audio);
+      rainLowPass = context.createBiquadFilter();
+      rainLowPass.type = "lowpass";
+      rainLowPass.frequency.value = rainCutoff;
+      rainSource.connect(rainLowPass).connect(context.destination);
+    } catch {}
   }
   if (context?.state === "suspended") context.resume().catch(() => {});
   reconcile();
@@ -69,7 +80,7 @@ function unlock() {
 
 function reconcile() {
   for (const { audio, channel, gain } of loops) {
-    audio.volume = Math.min(1, gain * settings.gain(channel) * (indoors && channel === "effects" ? .28 : 1));
+    audio.volume = Math.min(1, gain * settings.gain(channel) * (audio === rain.audio ? rainMix : 1));
     if (suspended || !visibleFrame || document.hidden || !audio.volume) audio.pause();
     else if (audio.paused) audio.play().catch(() => {});
   }
@@ -77,9 +88,17 @@ function reconcile() {
   reconcileBreathing();
 }
 
-export function setLevelIndoors(active) {
-  indoors = active;
-  reconcile();
+export function updateLevelRain(indoors, listenerX, doorX) {
+  const portal = indoors ? doorAcoustics(doorX, listenerX, doorX, 650) : null;
+  const mix = portal ? .72 * portal.volume : 1;
+  const cutoff = portal?.cutoff ?? 18000;
+  const wasSilent = rainMix === 0;
+  if (wasSilent === (mix === 0) && Math.abs(mix - rainMix) < .004 && Math.abs(cutoff - rainCutoff) < 16) return;
+  rainMix = mix;
+  rainCutoff = cutoff;
+  rainLowPass?.frequency.setTargetAtTime(cutoff, context.currentTime, .08);
+  if (wasSilent || !mix) reconcile();
+  else rain.audio.volume = Math.min(1, rain.gain * settings.gain(rain.channel) * mix);
 }
 
 function reconcileBreathing() {

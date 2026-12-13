@@ -24,8 +24,8 @@ export function createLevelRadio(element, voice) {
       return;
     }
     const active = speakers[speakers.length - 1];
-    nameEl.textContent = active.name;
-    nameEl.title = active.name;
+    nameEl.textContent = active.local ? "Transmitindo" : active.name;
+    nameEl.title = active.local ? `${active.name} · Transmitindo pelo rádio` : active.name;
     const src = portraits[active.character] || portraits.dante;
     if (portraitEl.getAttribute("src") !== src) portraitEl.src = src;
     portraitEl.alt = active.name;

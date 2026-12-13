@@ -4,9 +4,10 @@
 // Eles são desenhados como "atores" da cena, por isso só aparecem dentro do cone de visão local.
 
 import { aimDrawTime, followBody, followHeading, soften, worldAimHeading } from "./level-aim.js";
-import { movementPace, stancePace, updateTravel } from "./level-motion.js";
+import { canAct, movementPace, stancePace, updateTravel, walkStrideLength } from "./level-motion.js";
 import { grenadeThrow, knifeAction, reloadAction } from "./level-player-art.js";
 import { playLevelSound } from "./level-sound.js";
+import { doorAcoustics } from "./level-acoustics.js";
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 // Distância máxima, em unidades da fase, em que cada som ainda é audível.
@@ -25,15 +26,20 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
   function hear(kind, strength, rate, x, inside) {
     const me = listener();
     const sameSpace = inside === me.inside;
-    const distance = Math.abs(x - me.x) + (sameSpace ? 0 : 520);
     const reach = hearing[kind] ?? 600;
+    if (!sameSpace) {
+      const { volume, pan, cutoff } = doorAcoustics(x, me.x, me.doorX, reach);
+      if (volume >= .012) playLevelSound(kind, strength * volume, rate, { pan, cutoff });
+      return;
+    }
+    const distance = Math.abs(x - me.x);
     if (distance >= reach) return;
     const closeness = 1 - distance / reach;
-    const volume = closeness ** 1.7 * (sameSpace ? 1 : .42);
+    const volume = closeness ** 1.7;
     if (volume < .012) return;
     playLevelSound(kind, strength * volume, rate, {
-      pan: sameSpace ? clamp((x - me.x) / 760, -1, 1) * .85 : 0,
-      cutoff: sameSpace ? 1800 + 16000 * closeness ** 1.5 : 1500,
+      pan: clamp((x - me.x) / 760, -1, 1) * .85,
+      cutoff: 1800 + 16000 * closeness ** 1.5,
     });
   }
 
@@ -42,7 +48,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
       character, x: 0, y: groundY, facing: 1, direction: 0, grounded: true, running: false, crouched: false,
       aiming: false, weaponHeading: .14, aimAge: aimDrawTime, lookHeading: .14, lookTilt: .14, headPitch: 0,
       targetFacing: 1, bodyTurn: null, aimSlowdown: 0, crouchSlowdown: 0, movePenalty: 0, gait: .24,
-      runBlend: 0, speed: 0, turn: null, attack: null, actionLock: 0,
+      runBlend: 0, speed: 0, turn: null, attack: null,
       survival: { weapon: fallbackWeapon }, preparingGrenade: null, grenadeRaisedAt: null,
     };
     const remote = {
@@ -119,18 +125,13 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     p.crouched = throwing ? action.crouched : !planted && !healing && n.crouched;
     const limit = stancePace(p, (n.aiming && !planted) || reloading || Boolean(grenadeReady), p.crouched, delta);
     p.running = Boolean(direction && limit === Infinity && !action && n.running);
-    let facingChanged = false;
-    if (!planted && p.targetFacing !== n.targetFacing) {
-      p.targetFacing = n.targetFacing;
-      facingChanged = true;
-    }
+    if (!planted) p.targetFacing = n.targetFacing;
     const runPace = direction === p.targetFacing ? movementPace.run : movementPace.backpedal;
     const pace = Math.min(limit, p.running ? runPace : movementPace.walk);
-    if (planted) {
+    if (planted && canAct(p)) {
       p.speed = 0;
-      p.turn = null;
     } else {
-      updateTravel(p, direction, pace, facingChanged, delta);
+      updateTravel(p, direction, pace, delta);
     }
 
     // A simulação move o personagem; a posição recebida o puxa de volta para não haver desvio.
@@ -138,13 +139,13 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     const expected = n.x + n.speed * clamp(clock - n.at, 0, .25);
     const error = expected - p.x;
     if (Math.abs(error) > 420) p.x = expected;
-    else p.x += error * (1 - Math.exp(-delta * 9));
+    else if (canAct(p)) p.x += error * (1 - Math.exp(-delta * 9));
 
     const distance = Math.abs(p.speed) * delta;
-    p.direction = distance > .001 ? Math.sign(p.speed) : direction;
+    p.direction = p.turn?.motion ?? (distance > .001 ? Math.sign(p.speed) : direction);
     p.runBlend = soften(p.runBlend, Number(p.running), 12, delta);
     const stepLength = p.crouched ? 122 : p.aiming ? 142
-      : 158 + p.runBlend * (p.direction === p.facing ? 50 : 25);
+      : walkStrideLength + p.runBlend * (p.direction === p.facing ? 50 : 25);
     if (!p.turn && distance > 0) {
       const phase = p.gait + distance / stepLength;
       if (Math.floor(phase * 2) > Math.floor(p.gait * 2)) {
@@ -160,7 +161,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     p.headPitch = clamp(p.lookTilt, -.32, .29);
     followBody(p, delta);
 
-    const wantsAim = n.aiming && !handsOccupied;
+    const wantsAim = n.aiming && !handsOccupied && canAct(p);
     if (wantsAim !== p.aiming) {
       if (wantsAim) {
         p.aimAge = 0;
@@ -180,7 +181,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
       action.age += delta;
       if (knife && previous < action.cue && action.age >= action.cue) hear("knife", 1, 1, p.x, remote.inside);
       if (throwing && previous < action.cue && action.age >= action.cue) {
-        grenades.throwGrenade(action.type, playerArt.itemImage(action.type), action.plan);
+        grenades.throwGrenade(action.type, playerArt.itemImage(action.type), action.plan, action.indoors);
       }
       if (reloading) {
         if (previous < .26 && action.age >= .26) hear("reload", .74, .84, p.x, remote.inside);
@@ -197,16 +198,18 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     const p = remote.player;
     switch (e.e) {
       case "fire":
-        combat.fire({ x: e.ox, y: e.oy }, e.dir, groundY, e.hd);
+        combat.fire({ x: e.ox, y: e.oy }, e.dir, groundY, e.hd, e.in ?? remote.inside);
         p.attack = { kind: "fire", age: 0, duration: .27, heading: e.hd };
-        hear("fire", 1, 1, e.ox, remote.inside);
+        hear("fire", 1, 1, e.ox, e.in ?? remote.inside);
         break;
       case "knife":
-        p.targetFacing = p.facing = e.f;
-        p.bodyTurn = null;
-        p.speed = 0;
-        p.turn = null;
-        p.attack = { kind: "knife", age: Math.min(delay, knifeAction.cue - .001), ...knifeAction };
+        if (e.melee) p.survival.melee = e.melee;
+        if (canAct(p)) {
+          p.targetFacing = p.facing = e.f;
+          p.bodyTurn = null;
+          p.speed = 0;
+        }
+        p.attack = { kind: "knife", age: Math.min(delay, knifeAction.cue - .001), melee: p.survival.melee, ...knifeAction };
         break;
       case "reload":
         p.attack = { kind: "reload", age: 0, ...reloadAction };
@@ -215,12 +218,14 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
         p.attack = { kind: "heal", age: 0, duration: 1.08, cue: .66, item: { type: e.item } };
         break;
       case "throw":
-        p.targetFacing = p.facing = e.f;
-        p.bodyTurn = null;
+        if (canAct(p)) {
+          p.targetFacing = p.facing = e.f;
+          p.bodyTurn = null;
+        }
         p.preparingGrenade = null;
         p.attack = {
           kind: "throw", age: Math.min(delay, grenadeThrow.cue - .001), ...grenadeThrow,
-          crouched: e.cr, raisedFor: e.rf, travel: e.tr, type: e.gt,
+          crouched: e.cr, raisedFor: e.rf, travel: e.tr, type: e.gt, indoors: e.in ?? remote.inside,
           plan: { origin: { x: e.plan.ox, y: e.plan.oy }, landingX: e.plan.lx, floor: e.plan.fl, arc: e.plan.arc, duration: e.plan.du },
         };
         break;
@@ -261,8 +266,8 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
         .map(remote => remote.actor);
     },
     voiceTargets() {
-      const limit = performance.now() - staleAfter;
-      return [...members.values()].filter(remote => remote.seen && remote.heardAt > limit)
+      // A conexão de voz é independente dos pacotes de posição e da visibilidade do ator.
+      return [...members.values()].filter(remote => remote.seen)
         .map(remote => ({ id: remote.id, name: remote.name, character: remote.character, x: remote.player.x, inside: remote.inside }));
     },
     get active() { return members.size > 0; },

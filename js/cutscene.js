@@ -356,6 +356,15 @@ pauseButton.addEventListener("click", () => {
   pauseButton.hidden = true;
   showOverlay("Cutscene pausada", "Continuar");
 });
+document.addEventListener("keydown", event => {
+  if (roundId || event.code !== "Space" || event.repeat || event.defaultPrevented
+    || event.ctrlKey || event.altKey || event.metaKey
+    || event.target.closest?.("button, input, select, textarea, a, [contenteditable]")
+    || document.querySelector("dialog[open]")) return;
+  if (pausedAt === null && pauseButton.hidden) return;
+  event.preventDefault();
+  (pausedAt === null ? pauseButton : playButton).click();
+});
 playButton.addEventListener("click", () => {
   if (retryPhase) {
     retryPhase = false;

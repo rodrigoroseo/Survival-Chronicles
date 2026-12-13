@@ -20,7 +20,6 @@ export function followHeading(current, target, delta) {
 export function followBody(player, delta) {
   const side = player.targetFacing;
   if (player.turn?.kind === "skid") {
-    player.facing = side;
     player.bodyTurn = null;
     return false;
   }

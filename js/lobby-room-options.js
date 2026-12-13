@@ -39,7 +39,7 @@ export function addRoomOptions(rooms, signal) {
       <button type="submit">Confirmar</button>
     </div>`;
 
-  const roomTab = optionsMenu.addTab({ id: "room-settings", label: "Sala", pane: roomPane, prepend: true });
+  const roomTab = optionsMenu.addTab({ id: "room-settings", label: "Sala", pane: roomPane, prepend: true, onOpen: loadPassword });
   const fieldset = roomPane.querySelector("fieldset");
   const status = roomPane.querySelector("[role=status]");
   const confirm = roomPane.querySelector("[type=submit]");
@@ -50,17 +50,65 @@ export function addRoomOptions(rooms, signal) {
   let wasHost = false;
   let dirty = false;
   let saving = false;
+  let editedPassword = false;
+  let loadedPassword = false;
+  let passwordRequest;
+  let lastConfirmedPassword;
+  let roomCode;
+
+  function resetPassword() {
+    passwordRequest = null;
+    editedPassword = loadedPassword = false;
+    passCode.value = "";
+    revealPassword(false);
+  }
+
+  async function loadPassword() {
+    if (!dialog.open || roomPane.hidden || !rooms.connected) return;
+    const room = rooms.room;
+    if (!room?.settings.password || room.host !== rooms.playerId || !fields.locked.checked
+      || editedPassword || loadedPassword || passwordRequest) return;
+    const request = passwordRequest = { code: room.code };
+    const stillOpen = () => passwordRequest === request && dialog.open && rooms.connected && rooms.room?.code === request.code
+      && rooms.room.host === rooms.playerId && !editedPassword && fields.locked.checked;
+    if (lastConfirmedPassword?.code === room.code) {
+      passCode.value = lastConfirmedPassword.value;
+      loadedPassword = true;
+      passwordRequest = null;
+      return;
+    }
+    try {
+      const { password } = await rooms.action("settings", { readPassword: true });
+      if (stillOpen()) {
+        passCode.value = password;
+        loadedPassword = true;
+      }
+    } catch (error) {
+      if (stillOpen()) {
+        status.textContent = error.code === "INVALID"
+          ? "Este servidor ainda precisa de uma atualização para mostrar a senha existente."
+          : error.message;
+      }
+    } finally {
+      if (passwordRequest === request) passwordRequest = null;
+    }
+  }
 
   function sync() {
     const state = rooms.room?.settings;
     const host = Boolean(state) && rooms.room.host === rooms.playerId;
+    if (roomCode !== rooms.room?.code || !host || !state?.password) lastConfirmedPassword = null;
+    roomCode = rooms.room?.code;
     if (!dirty || !host || !wasHost) {
       fields.public.checked = Boolean(state?.public);
       fields.locked.checked = Boolean(state?.password);
       fields.waitlist.checked = Boolean(state?.waitlist);
-      passCode.value = "";
     }
-    if (!host) dirty = false;
+    if (!host || !rooms.connected) {
+      dirty = false;
+      resetPassword();
+    }
+    if (!state?.password && loadedPassword && !editedPassword) resetPassword();
     if (host !== wasHost || !dirty) status.textContent = host ? "" : "Apenas o líder pode alterar as opções da sala.";
     wasHost = host;
     fieldset.disabled = confirm.disabled = !host || !rooms.connected || saving;
@@ -71,15 +119,18 @@ export function addRoomOptions(rooms, signal) {
     passCode.required = fields.locked.checked && !state?.password;
     passCode.placeholder = !fields.locked.checked ? "Sem senha" : state?.password
       ? (host ? "Preencha para trocar a senha" : "Senha configurada") : "Digite uma senha";
+    if (host && !saving) loadPassword();
   }
 
   dialog.addEventListener("close", () => {
     dirty = false;
-    revealPassword(false);
+    resetPassword();
     sync();
   });
-  roomPane.addEventListener("input", () => {
+  roomPane.addEventListener("input", event => {
     dirty = true;
+    if (event.target === passCode) editedPassword = true;
+    if (event.target === fields.locked && !fields.locked.checked) resetPassword();
     status.textContent = "";
     sync();
   });
@@ -88,12 +139,17 @@ export function addRoomOptions(rooms, signal) {
     if (confirm.disabled) return;
     const data = {
       public: fields.public.checked, locked: fields.locked.checked,
-      password: fields.locked.checked ? passCode.value : "", waitlist: fields.waitlist.checked,
+      password: fields.locked.checked && editedPassword ? passCode.value : "", waitlist: fields.waitlist.checked,
     };
+    const submittedRoom = roomCode;
+    const submittedPassword = data.locked && editedPassword;
     saving = true;
     sync();
     try {
       await rooms.action("settings", data);
+      if (submittedPassword && rooms.room?.code === submittedRoom && rooms.room?.host === rooms.playerId) {
+        lastConfirmedPassword = { code: submittedRoom, value: data.password };
+      }
       dirty = false;
       dialog.close();
     } catch (error) {
@@ -106,7 +162,7 @@ export function addRoomOptions(rooms, signal) {
   roomPane.querySelector("[data-close-options]").addEventListener("click", () => dialog.close());
   document.getElementById("settings").addEventListener("click", () => {
     dirty = false;
-    revealPassword(false);
+    resetPassword();
     optionsMenu.chooseTab(0, true);
     sync();
   });

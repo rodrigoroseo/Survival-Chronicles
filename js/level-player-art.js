@@ -6,9 +6,12 @@ import poses from "../assets/sprites/level-1/poses.json";
 import knifeImage from "../src/inv/sprites/knife.png";
 import crowbarImage from "../src/inv/sprites/crowbar.png";
 import shovelImage from "../src/inv/sprites/shovel.png";
-import { localAimTilt } from "./level-aim.js";
+import { localAimTilt, worldAimHeading } from "./level-aim.js";
 import { inventoryCatalog, startingKits } from "../shared/starting-kit.js";
 import { itemSprite } from "./item-sprites.js";
+import { danteAnimationSources, loadDanteAnimator } from "./dante-animation.js";
+
+const useDanteFrames = new URLSearchParams(window.location.search).get("dante-sprites") !== "classicos";
 
 export const knifeAction = { duration: .64, cue: .235 };
 export const grenadeThrow = { duration: .49, cue: .18 };
@@ -34,15 +37,23 @@ const sole = 178;
 const tau = 2 * Math.PI;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const meleeArt = {
-  knife: { src: knifeImage, grip: [41, 150], scale: .175, angle: Math.PI / 4, reach: 34 },
-  crowbar: { src: crowbarImage, grip: [55, 155], scale: .24, angle: Math.PI / 4, reach: 43 },
-  shovel: { src: shovelImage, grip: [145, 60], scale: .26, angle: -3 * Math.PI / 4, reach: 44 },
+  knife: { src: knifeImage, grip: [41, 150], scale: .175, angle: Math.PI / 4 },
+  crowbar: { src: crowbarImage, grip: [55, 155], scale: .24, angle: Math.PI / 4 },
+  shovel: { src: shovelImage, grip: [145, 60], scale: .26, angle: -3 * Math.PI / 4 },
 };
-const wearableIds = Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot || inventoryCatalog[id].firearm);
+// Âncoras normalizadas nos sprites de inventário, com o cano voltado à esquerda.
+const shortGunArt = {
+  "usp-s": { width: 42, grip: [.83, .85], muzzle: [.025, .24], slide: .43 },
+  p2000: { width: 28, grip: [.79, .86], muzzle: [.045, .25], slide: .44 },
+  "glock-18": { width: 29, grip: [.81, .88], muzzle: [.045, .23], slide: .43 },
+};
+const wearableIds = Object.entries(inventoryCatalog).filter(([, item]) =>
+  item.firearm || item.slot === "grenade" || item.slot === "herb" || item.antiviral).map(([id]) => id);
 export const playerImageSources = [
   ...Object.values(meleeArt).map(gear => gear.src),
   ...wearableIds.map(itemSprite),
   ...characters.map(character => character.image),
+  ...(useDanteFrames ? danteAnimationSources : []),
 ];
 
 function rotate([x, y], [px, py], angle) {
@@ -82,12 +93,12 @@ function gait(phase, [center, ground], stride, lift, duty) {
 }
 
 function poseFor(player) {
+  if (player.turn?.kind === "skid") return player.turn.motion === player.facing ? "run" : "walk";
   if (player.attack?.kind === "knife" || player.attack?.kind === "heal") return "walk";
   if (player.attack?.kind === "throw") {
     if (player.attack.crouched) return "crouch";
     return player.attack.travel ? "walk" : "idle";
   }
-  if (player.turn?.kind === "skid") return player.turn.motion === player.facing ? "run" : "walk";
   if (player.crouched) return "crouch";
   if (player.attack?.kind === "fire" && player.attack.age < .11) return "fire";
   if (player.aiming) return "aim";
@@ -157,7 +168,7 @@ function knifePose(joints, rest, age) {
   const arm = jointDistance(rest, 4, 5) + jointDistance(rest, 5, 6);
   // Keep the elbow on the lower side of the shoulder-to-hand line throughout the strike.
   poseLimb(joints, rest, [4, 5, 6], [x + reach * arm, y + drop * arm], -1);
-  return { grip: joints[6], angle, glint: Math.max(0, 1 - Math.abs(age - .285) / .085) };
+  return { grip: joints[6], angle };
 }
 
 function equippedItemPose(joints, rest, player) {
@@ -221,8 +232,10 @@ function reloadPose(joints, rest, action) {
 function rig(player, time, reduced) {
   const pose = poseFor(player);
   const { joints: base, parts, weapon, supportArm } = poses[player.character][pose];
-  const hasGrenade = player.attack?.kind === "throw" || player.preparingGrenade;
-  const reloading = player.attack?.kind === "reload";
+  const skidding = player.turn?.kind === "skid";
+  const action = skidding ? null : player.attack;
+  const hasGrenade = !skidding && (action?.kind === "throw" || player.preparingGrenade);
+  const reloading = action?.kind === "reload";
   const handAction = hasGrenade || reloading;
   const alternate = handAction && pose === "crouch" ? poses[player.character].idle : null;
   const rest = base.map(point => [...point]);
@@ -237,13 +250,13 @@ function rig(player, time, reduced) {
   const joints = rest.map(point => [...point]);
   const center = restsFootCenter(rest, pose);
   const phase = player.gait;
-  const stoppingToThrow = player.attack?.kind === "throw" && player.attack.travel;
+  const stoppingToThrow = action?.kind === "throw" && action.travel;
   const direction = stoppingToThrow ? Math.sign(stoppingToThrow) : player.direction;
   const travelSide = direction && direction !== player.facing ? -1 : 1;
-  const plantedBlend = stoppingToThrow ? ease(player.attack.age / .16) : 0;
+  const plantedBlend = stoppingToThrow ? ease(action.age / .16) : 0;
   const step = phase * tau;
-  const knife = player.attack?.kind === "knife" ? player.attack : null;
-  const shot = player.attack?.kind === "fire" ? player.attack : null;
+  const knife = action?.kind === "knife" ? action : null;
+  const shot = action?.kind === "fire" ? action : null;
   const recoil = shot ? Math.max(0, 1 - shot.age / .19) ** 2 : 0;
   const sidearm = player.character !== "marcos";
   const raised = !handAction && (pose === "aim" || pose === "fire" || pose === "crouch");
@@ -294,8 +307,8 @@ function rig(player, time, reduced) {
   }
   const turn = player.turn ?? player.bodyTurn;
   if (turn && !knife) braceTurn(joints, rest, turn, player.facing, center, raised, reduced);
-  const heldItem = hasGrenade ? grenadePose(joints, rest, player, time) : equippedItemPose(joints, rest, player);
-  const reload = reloading ? reloadPose(joints, rest, player.attack) : null;
+  const heldItem = skidding ? null : hasGrenade ? grenadePose(joints, rest, player, time) : equippedItemPose(joints, rest, player);
+  const reload = reloading ? reloadPose(joints, rest, action) : null;
 
   let weaponPivot = null;
   if (raised) {
@@ -315,7 +328,7 @@ function rig(player, time, reduced) {
   joints[0] = rotate(joints[0], joints[1], pitch);
 
   const intact = reduced && !knife && !turn && !heldItem && !handAction
-    && player.attack?.kind !== "heal" && Math.abs(pitch) < .013 && Math.abs(aiming) < .013 && recoil === 0;
+    && action?.kind !== "heal" && Math.abs(pitch) < .013 && Math.abs(aiming) < .013 && recoil === 0;
   return { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming, alternate, reload };
 }
 
@@ -333,20 +346,12 @@ function boneAngle(points, from, to) {
   return Math.atan2(points[to][1] - points[from][1], points[to][0] - points[from][0]);
 }
 
-function paintBlade(ctx, blade, gear, reduced) {
+function paintBlade(ctx, blade, gear) {
   ctx.save();
   ctx.translate(...blade.grip);
-  ctx.rotate(blade.angle);
-  if (blade.glint > 0 && !reduced) {
-    ctx.strokeStyle = `rgba(234,218,198,${blade.glint * .43})`;
-    ctx.lineWidth = 1.65;
-    ctx.beginPath();
-    ctx.moveTo(gear.reach, -1);
-    ctx.quadraticCurveTo(gear.reach + 5, 2, gear.reach + 2, 12 * blade.glint);
-    ctx.stroke();
-  }
-  ctx.rotate(gear.angle);
-  ctx.scale(gear.scale, gear.scale);
+  ctx.rotate(blade.angle + gear.angle);
+  const scale = blade.scale ?? gear.scale;
+  ctx.scale(scale, scale);
   ctx.drawImage(gear.image, -gear.grip[0], -gear.grip[1]);
   ctx.restore();
 }
@@ -395,10 +400,15 @@ function paintSkid(ctx, x, y, turn) {
 }
 
 export async function createLevelPlayer(loadImage) {
-  const [melee, wearables, sheets] = await Promise.all([
+  const [melee, wearables, sheets, danteFrames] = await Promise.all([
     Promise.all(Object.entries(meleeArt).map(async ([id, gear]) => [id, { ...gear, image: await loadImage(gear.src) }])),
     Promise.all(wearableIds.map(async id => [id, await loadImage(itemSprite(id))])),
     Promise.all(characters.map(async ({ id, image }) => [id, await loadImage(image)])),
+    useDanteFrames ? loadDanteAnimator(loadImage)
+      .catch(error => {
+        console.warn("Usando a animação clássica do Dante.", error);
+        return null;
+      }) : null,
   ]);
   const atlases = Object.fromEntries(sheets);
   const equippedMelee = Object.fromEntries(melee);
@@ -410,7 +420,40 @@ export async function createLevelPlayer(loadImage) {
   buffer.height = 320;
   const paint = buffer.getContext("2d");
 
+  function framePose(player, time, reduced) {
+    return player.character === "dante" ? danteFrames?.select(player, time, reduced) : null;
+  }
+
+  function worldPoint(player, [x, y], facing = player.facing) {
+    return { x: player.x + x * facing * bodyScale, y: player.y + y * bodyScale };
+  }
+
+  function shortGunPose(pose) {
+    const { weapon } = pose.gun;
+    const image = items[weapon];
+    const { width, grip, muzzle, slide } = shortGunArt[weapon] ?? shortGunArt.p2000;
+    const [x, y] = danteFrames.point(pose, "hand");
+    const [forwardX, forwardY] = danteFrames.point(pose, "handForward");
+    const tilt = Math.atan2(forwardY - y, forwardX - x);
+    return { image, x, y, tilt, scale: width / image.width,
+      gripX: grip[0] * image.width, gripY: grip[1] * image.height,
+      muzzleX: muzzle[0] * image.width, muzzleY: muzzle[1] * image.height,
+      slideY: Math.round(slide * image.height) };
+  }
+
   function muzzle(player, time, reduced) {
+    const frame = framePose(player, time, reduced);
+    if (frame) {
+      if (frame.gun) {
+        const gun = shortGunPose(frame);
+        const dx = (gun.gripX - gun.muzzleX) * gun.scale;
+        const dy = (gun.muzzleY - gun.gripY) * gun.scale;
+        const muzzle = worldPoint(player, rotate([gun.x + dx, gun.y + dy], [gun.x, gun.y], gun.tilt));
+        return { ...muzzle, heading: worldAimHeading(gun.tilt, player.facing) };
+      }
+      const barrel = danteFrames.point(frame, "muzzle");
+      if (barrel) return worldPoint(player, barrel);
+    }
     const { joints, center } = rig(player, time, reduced);
     return {
       x: player.x + (joints[16][0] - center) * player.facing * bodyScale,
@@ -419,6 +462,8 @@ export async function createLevelPlayer(loadImage) {
   }
 
   function eyes(player, time, reduced) {
+    const frame = framePose(player, time, reduced);
+    if (frame) return worldPoint(player, danteFrames.point(frame, "eye"));
     const { joints, center } = rig(player, time, reduced);
     const [crownX, crownY] = joints[0];
     const [neckX, neckY] = joints[1];
@@ -431,11 +476,75 @@ export async function createLevelPlayer(loadImage) {
   function grenadeRelease(player, facing) {
     const travel = Math.abs(player.speed) > 8 ? player.speed : 0;
     const action = { ...grenadeThrow, kind: "throw", age: grenadeThrow.cue, raisedFor: .16, crouched: player.crouched, travel };
-    const { joints, center } = rig({ ...player, attack: action, facing, turn: null, bodyTurn: null }, 0, false);
+    const throwing = { ...player, attack: action, facing, turn: null, bodyTurn: null };
+    const frame = framePose(throwing, 0, false);
+    if (frame) {
+      const grip = danteFrames.point(frame, "hand");
+      if (grip) return worldPoint(player, grip, facing);
+    }
+    const { joints, center } = rig(throwing, 0, false);
     return {
       x: player.x + (joints[6][0] - center) * facing * bodyScale,
       y: player.y + (joints[6][1] - sole - 6) * bodyScale,
     };
+  }
+
+  function paintShortGun(gun, center, top, bottom) {
+    const height = bottom - top;
+    paint.save();
+    paint.translate(center + gun.x, sole + gun.y);
+    paint.rotate(gun.tilt);
+    paint.scale(-gun.scale, gun.scale);
+    paint.drawImage(gun.image, 0, top, gun.image.width, height,
+      -gun.gripX, top - gun.gripY, gun.image.width, height);
+    paint.restore();
+  }
+
+  function paintDanteFrame(pose, center, player) {
+    if (pose.gun) {
+      const gun = shortGunPose(pose);
+      // A mão cobre o cabo. O cano e o ferrolho ficam visíveis acima dos dedos.
+      danteFrames.drawLegs(paint, pose, center, sole);
+      paintShortGun(gun, center, gun.slideY, gun.image.height);
+      danteFrames.draw(paint, pose, center, sole);
+      paintShortGun(gun, center, 0, gun.slideY);
+      return;
+    }
+    danteFrames.draw(paint, pose, center, sole);
+    const grip = danteFrames.point(pose, "hand");
+    if (!grip) return;
+    const [x, y] = [center + grip[0], sole + grip[1]];
+    const progress = Math.min(1, Math.max(0, pose.progress ?? 0));
+    if (pose.melee) {
+      const gear = equippedMelee[pose.melee] ?? equippedMelee.knife;
+      const blade = { grip: [x, y], angle: pose.frame.meleeAngle ?? (progress < .36 ? -1.1 : (progress - .36) * 2.6),
+        scale: gear.scale * (pose.track === "meleeTwoHands" ? 1.4 : 1) };
+      paintBlade(paint, blade, gear);
+      if (pose.frame.meleeAngle !== undefined) {
+        // As luvas cobrem a empunhadura enquanto a lâmina ou a haste passa por fora.
+        const support = danteFrames.point(pose, "supportGrip");
+        paint.save();
+        paint.beginPath();
+        paint.arc(x, y, 4, 0, tau);
+        if (support) {
+          const [sx, sy] = [center + support[0], sole + support[1]];
+          paint.moveTo(sx + 4, sy);
+          paint.arc(sx, sy, 4, 0, tau);
+        }
+        paint.clip();
+        danteFrames.draw(paint, pose, center, sole);
+        paint.restore();
+      }
+    } else if (pose.track === "reload" && progress < .91) {
+      const type = player.survival?.weapon ?? "usp-s";
+      paintReload(paint, { x: x + 1, y: y - 2, angle: .33 - Math.sin(progress * Math.PI) * .55,
+        magazine: progress >= .24 && progress < .62, support: [x - 5, y + 12] }, items[type], type === "usp-s");
+    } else if (pose.item) {
+      const image = items[pose.item];
+      const size = 16 / Math.max(image.width, image.height);
+      paint.drawImage(image, x - image.width * size / 2, y - image.height * size * .77,
+        image.width * size, image.height * size);
+    }
   }
 
   function draw(ctx, player, frame, lights) {
@@ -469,13 +578,40 @@ export async function createLevelPlayer(loadImage) {
     ctx.fillRect(-spread, -spread, spread * 2, spread * 2);
     ctx.restore();
 
-    const { rest, joints, parts, center, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming, alternate, reload }
-      = rig(player, frame.time, frame.reduceMotion);
-    const atlas = atlases[player.character];
+    const drawnFrame = framePose(player, frame.time, frame.reduceMotion);
+    const legacy = drawnFrame ? null : rig(player, frame.time, frame.reduceMotion);
+    const center = legacy?.center ?? 97;
     paint.setTransform(1, 0, 0, 1, 0, 0);
     paint.clearRect(0, 0, buffer.width, buffer.height);
     paint.save();
     paint.translate(marginX, marginY);
+    if (drawnFrame) paintDanteFrame(drawnFrame, center, player);
+    else drawLegacy(player, frame, legacy);
+    paint.restore();
+
+    paint.globalCompositeOperation = "source-atop";
+    paint.fillStyle = `rgba(16,24,43,${.22 - .13 * Math.min(1, warmth)})`;
+    paint.fillRect(0, 0, buffer.width, buffer.height);
+    if (warmth > .02) {
+      const rim = paint.createLinearGradient(center + marginX - lightSide * 65, marginY - 24,
+        center + marginX + lightSide * 68, marginY + 76);
+      rim.addColorStop(0, "transparent");
+      rim.addColorStop(1, `rgba(255,173,105,${Math.min(.29, warmth * .34)})`);
+      paint.fillStyle = rim;
+      paint.fillRect(0, 0, buffer.width, buffer.height);
+    }
+    paint.globalCompositeOperation = "source-over";
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(player.facing * bodyScale, bodyScale);
+    ctx.drawImage(buffer, -center - marginX, -sole - marginY);
+    ctx.restore();
+  }
+
+  function drawLegacy(player, frame, legacy) {
+    const { rest, joints, parts, blade, heldItem, intact, weapon, supportArm, weaponPivot, aiming, alternate, reload } = legacy;
+    const atlas = atlases[player.character];
     if (intact) putTile(paint, atlas, parts[0]);
     else for (const part of layers) {
       // The support hand follows the weapon, while the nearer arm can pass in front of the face.
@@ -489,7 +625,8 @@ export async function createLevelPlayer(loadImage) {
         paint.restore();
       }
       if (blade && part === 3) {
-        paintBlade(paint, blade, equippedMelee[startingKits[player.character].melee], frame.reduceMotion);
+        const melee = player.attack?.melee ?? player.survival?.melee ?? startingKits[player.character].melee;
+        paintBlade(paint, blade, equippedMelee[melee] ?? equippedMelee.knife);
       }
       if (reload && part === 3) {
         const type = player.survival.weapon;
@@ -514,27 +651,8 @@ export async function createLevelPlayer(loadImage) {
       putTile(paint, atlas, tile);
       paint.restore();
     }
-    paint.restore();
-
-    paint.globalCompositeOperation = "source-atop";
-    paint.fillStyle = `rgba(16,24,43,${.22 - .13 * Math.min(1, warmth)})`;
-    paint.fillRect(0, 0, buffer.width, buffer.height);
-    if (warmth > .02) {
-      const rim = paint.createLinearGradient(center + marginX - lightSide * 65, marginY - 24,
-        center + marginX + lightSide * 68, marginY + 76);
-      rim.addColorStop(0, "transparent");
-      rim.addColorStop(1, `rgba(255,173,105,${Math.min(.29, warmth * .34)})`);
-      paint.fillStyle = rim;
-      paint.fillRect(0, 0, buffer.width, buffer.height);
-    }
-    paint.globalCompositeOperation = "source-over";
-
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(player.facing * bodyScale, bodyScale);
-    ctx.drawImage(buffer, -center - marginX, -sole - marginY);
-    ctx.restore();
   }
 
-  return { draw, muzzle, eyes, grenadeRelease, itemImage: type => items[type] };
+  return { draw, muzzle, eyes, grenadeRelease, itemImage: type => items[type],
+    supportsShortAim: player => player.character === "dante" && Boolean(danteFrames?.supportsShortAim(player)) };
 }

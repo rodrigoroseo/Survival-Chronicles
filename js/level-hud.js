@@ -75,14 +75,15 @@ export function createLevelHud(element) {
     const { kit } = state;
     const grenade = equippedConsumable(state, "grenade");
     const herb = equippedConsumable(state, "herb");
+    const extra = state.inventory.find(item => item.type === kit.extra && item.quantity > 0);
     const grenadesInReserve = state.inventory.reduce((total, item) => total
       + (item.slot === "grenade" && item.type !== grenade?.type ? item.quantity : 0), 0);
     weapon.textContent = inventoryCatalog[state.weapon].name;
     weaponArt.src = itemSprite(state.weapon);
     setSlot("grenade", grenade?.type, grenade?.quantity ?? 0, grenadesInReserve);
     setSlot("herb", herb?.type, herb?.quantity ?? 0);
-    setSlot("melee", kit.melee, 1);
-    setSlot("extra", kit.extra, 1);
+    setSlot("melee", state.melee, 1);
+    setSlot("extra", extra?.type, extra?.quantity ?? 0);
   }
 
   function setCharacter(character, state) {

@@ -83,7 +83,13 @@ import "./voice.js";
             <label class="voice-monitor">
               <input class="game-checkbox" type="checkbox" id="voice-noise-suppression">
               <span>Supressão de ruído</span>
+              <small id="voice-noise-status" role="status"></small>
             </label>
+          </div>
+          <div class="settings-card audio-channel" id="voice-noise-card">
+            <label class="settings-card-title" for="voice-noise-strength">Intensidade da supressão</label>
+            <output for="voice-noise-strength" aria-hidden="true">50%</output>
+            <input type="range" id="voice-noise-strength" min="0" max="100" value="50">
           </div>
           <div class="settings-card voice-card-stack">
             <div class="voice-card-head">
@@ -92,15 +98,19 @@ import "./voice.js";
             </div>
             <div class="voice-mode-group" role="group" aria-label="Modo do microfone">
               <button type="button" data-voice-mode="off" aria-pressed="false">Desligado</button>
-              <button type="button" data-voice-mode="ptt" aria-pressed="false">Push to talk</button>
-              <button type="button" data-voice-mode="always" aria-pressed="true">Sempre ligado</button>
+              <button type="button" data-voice-mode="ptt" aria-pressed="true">Push to talk</button>
+              <button type="button" data-voice-mode="always" aria-pressed="false">Sempre ligado</button>
             </div>
           </div>
           <div class="settings-card audio-channel voice-mic-channel" id="voice-mic-card">
             <label class="settings-card-title" for="voice-mic-volume">Volume do microfone</label>
             <output for="voice-mic-volume" aria-hidden="true">50%</output>
             <input type="range" id="voice-mic-volume" min="0" max="100" value="50">
-            <div class="voice-mic-meter" aria-hidden="true"><i id="voice-mic-meter-fill"></i></div>
+            <div class="voice-mic-meter">
+              <i id="voice-mic-meter-fill" aria-hidden="true"></i>
+              <input class="voice-mic-threshold" id="voice-mic-threshold" type="range" min="0" max="100" value="0"
+                aria-label="Nível mínimo de captação" title="Deslize para ignorar sons abaixo deste nível" disabled>
+            </div>
           </div>
           <div id="voice-peers-slot"></div>
         </div>
@@ -236,11 +246,17 @@ import "./voice.js";
   const permButton = voicePane.querySelector("#voice-permission-btn");
   const restoreFullscreen = voicePane.querySelector("#voice-fullscreen-restore");
   const noiseSuppression = voicePane.querySelector("#voice-noise-suppression");
+  const noiseStatus = voicePane.querySelector("#voice-noise-status");
+  const noiseCard = voicePane.querySelector("#voice-noise-card");
+  const noiseRange = noiseCard.querySelector("input");
+  const noiseOut = noiseCard.querySelector("output");
   const modeButtons = [...voicePane.querySelectorAll("[data-voice-mode]")];
   const micCard = voicePane.querySelector("#voice-mic-card");
   const micRange = voicePane.querySelector("#voice-mic-volume");
   const micOut = micCard.querySelector("output");
   const micMeterFill = voicePane.querySelector("#voice-mic-meter-fill");
+  const micThreshold = voicePane.querySelector("#voice-mic-threshold");
+  const micMeter = micThreshold.parentElement;
   const peersList = dialog.querySelector("#voice-peers-list");
   const peersEmpty = dialog.querySelector("#voice-peers-empty");
   const peerRows = new Map();
@@ -334,6 +350,16 @@ import "./voice.js";
     restoreFullscreen.hidden = !window.SCSession.canRestoreFullscreen();
     noiseSuppression.checked = state.noiseSuppression;
     noiseSuppression.disabled = !state.canSuppressNoise;
+    noiseRange.disabled = !state.canSuppressNoise || !state.noiseSuppression;
+    noiseRange.value = state.noiseStrength;
+    noiseRange.setAttribute("aria-valuetext", `${state.noiseStrength}%`);
+    noiseOut.value = `${state.noiseStrength}%`;
+    noiseCard.style.setProperty("--audio-level", `${state.noiseStrength}%`);
+    noiseCard.classList.toggle("audio-channel-muted", noiseRange.disabled);
+    const noiseMessage = state.noiseSuppression && state.canSuppressNoise && state.noiseStrength === 0
+      ? "Intensidade em 0%"
+      : ({ loading: "Carregando…", neural: "RNNoise ativo", tonal: "Filtro de apitos ativo" }[state.noiseStatus] ?? "");
+    if (noiseStatus.textContent !== noiseMessage) noiseStatus.textContent = noiseMessage;
     monitorToggle.disabled = !granted || !state.canMonitor;
     monitorToggle.checked = state.monitorEnabled;
     const monitorMessage = state.monitoring ? "Retorno local ativo" : state.monitorEnabled ? "Abrindo microfone…" : "";
@@ -356,6 +382,10 @@ import "./voice.js";
     micCard.style.setProperty("--audio-level", `${state.micVolume}%`);
     micCard.classList.toggle("audio-channel-muted", state.mode === "off");
     micMeterFill.style.setProperty("--mic-level", `${state.micLevel}%`);
+    micThreshold.disabled = !granted || !state.canMonitor;
+    micThreshold.value = state.micThreshold;
+    micThreshold.setAttribute("aria-valuetext", state.micThreshold === 0 ? "Sem nível mínimo" : `${state.micThreshold}%`);
+    micMeter.style.setProperty("--mic-threshold", `${state.micThreshold}%`);
 
     renderPeers(state.peers);
   }
@@ -367,6 +397,7 @@ import "./voice.js";
   });
   restoreFullscreen.querySelector("button").addEventListener("click", () => window.SCSession.toggleFullscreen());
   noiseSuppression.addEventListener("change", () => voice?.setNoiseSuppression(noiseSuppression.checked));
+  noiseRange.addEventListener("input", () => voice?.setNoiseStrength(noiseRange.valueAsNumber));
   monitorToggle.addEventListener("change", () => voice?.setMicMonitor(monitorOwner, monitorToggle.checked));
   dialog.addEventListener("close", stopMonitor);
   window.addEventListener("pagehide", stopMonitor);
@@ -376,6 +407,7 @@ import "./voice.js";
     btn.addEventListener("click", () => voice?.setMode(btn.dataset.voiceMode));
   }
   micRange.addEventListener("input", () => voice?.setMicVolume(micRange.valueAsNumber));
+  micThreshold.addEventListener("input", () => voice?.setMicThreshold(micThreshold.valueAsNumber));
 
   if (voice) {
     voice.events.addEventListener("change", () => {

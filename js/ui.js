@@ -1,8 +1,10 @@
+import "./edge-cursor.js";
+
 (function () {
   "use strict";
 
   const selector = "button, a[href], input:not([type=hidden]), select, textarea, label";
-  const ownClick = ".inventory-item, .inventory-sort-latch";
+  const ownClick = ".inventory-item, .inventory-sort-latch, .inventory-rotate-latch";
   const existingMotion = ".btn, .link, .join, .see-all, .camp-hotspot, [data-camp-shortcut], [data-fullscreen]";
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const pulses = new WeakMap();

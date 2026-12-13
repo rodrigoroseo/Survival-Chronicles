@@ -13,7 +13,7 @@ import "./audio-settings.js";
   if (window.parent !== window && new URLSearchParams(location.search).has("embedded")) return;
 
   const MUSIC_FILES = ["src/ost/Titulo-1.mp3", "src/ost/Titulo-2.mp3"];
-  const MUSIC_VOL = 0.05;
+  const MUSIC_VOL = 0.035;
   const SFX_VOL = 0.36;
 
   const settings = window.SCAudioSettings;
@@ -99,6 +99,7 @@ import "./audio-settings.js";
     back: { start: 2800, end: 1110, duration: .041, level: .112 },
     inventoryHover: { start: 3060, end: 2100, duration: .016, level: .063 },
     inventoryClick: { start: 3250, end: 1840, duration: .023, level: .109, ring: 810 },
+    inventorySelect: { start: 5100, end: 2150, duration: .028, level: .10, ring: 1240, accent: 3920 },
   };
   const VARIANTS = [
     { pitch: .85, length: .94, focus: 2.2, level: .93 },
@@ -198,13 +199,14 @@ import "./audio-settings.js";
       });
     },
     playUI(action) {
-      if (!Object.hasOwn(SOUNDS, action) || action === "inventoryHover" || action === "inventoryClick") return;
+      if (!Object.hasOwn(SOUNDS, action) || action.startsWith("inventory")) return;
       if (action === "hover") play("hover");
       else playWithActivation(action);
     },
     playInventory(action) {
       if (action === "hover") play("inventoryHover");
       else if (action === "click") playWithActivation("inventoryClick");
+      else if (action === "select") playWithActivation("inventorySelect");
     },
     startMusic,
     pauseMenuMusic(paused) {

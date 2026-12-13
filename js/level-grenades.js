@@ -27,9 +27,8 @@ const grenadeEffects = {
 export function createLevelGrenades() {
   let grenades = [];
 
-  // `age` adianta a animação de arremessos vindos de outro jogador, compensando o atraso da rede.
-  function throwGrenade(type, image, plan, age = 0) {
-    grenades.push({ type, image, plan, age });
+  function throwGrenade(type, image, plan, indoors = false) {
+    grenades.push({ type, image, plan, indoors, age: 0 });
   }
 
   function step(delta) {
@@ -38,7 +37,8 @@ export function createLevelGrenades() {
   }
 
   function draw(ctx, frame) {
-    for (const { type, image, plan, age } of grenades) {
+    for (const { type, image, plan, age, indoors } of grenades) {
+      if (indoors !== Boolean(frame.indoors)) continue;
       if (age < plan.duration) {
         const point = grenadePoint(plan, age / plan.duration);
         ctx.save();

@@ -527,7 +527,7 @@ import { loadScene, releaseScene, warmLobbyEntrance } from "./preload.js";
         audioSettings.update(message.value);
         break;
       case "inventory-sound":
-        if (message.value === "hover" || message.value === "click") window.SCAudio?.playInventory(message.value);
+        if (["hover", "click", "select"].includes(message.value)) window.SCAudio?.playInventory(message.value);
         break;
       case "ui-sound":
         window.SCSession.playUI(message.value, view.contentWindow);

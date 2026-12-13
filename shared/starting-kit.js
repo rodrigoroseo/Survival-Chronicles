@@ -1,11 +1,11 @@
 export const inventoryCatalog = {
-  "glock-18": { name: "Glock-18", width: 3, height: 2, firearm: true },
-  "usp-s": { name: "USP-S", width: 4, height: 2, firearm: true },
-  p2000: { name: "P2000", width: 3, height: 2, firearm: true },
+  "glock-18": { name: "Glock-18", width: 3, height: 2, firearm: true, aimClass: "short" },
+  "usp-s": { name: "USP-S", width: 4, height: 2, firearm: true, aimClass: "short" },
+  p2000: { name: "P2000", width: 3, height: 2, firearm: true, aimClass: "short" },
   "pistol-ammo": { name: "Munição de pistola", width: 1, height: 1 },
-  knife: { name: "Faca", width: 2, height: 2 },
-  crowbar: { name: "Pé de cabra", width: 3, height: 2 },
-  shovel: { name: "Pá", width: 3, height: 2 },
+  knife: { name: "Faca", width: 2, height: 2, slot: "melee", meleeHands: 1 },
+  crowbar: { name: "Pé de cabra", width: 3, height: 2, slot: "melee", meleeHands: 2 },
+  shovel: { name: "Pá", width: 3, height: 2, slot: "melee", meleeHands: 2 },
   "green-herb": { name: "Erva verde", width: 2, height: 2, slot: "herb", healing: 35 },
   "mixed-herbs": { name: "Mistura de ervas (VE + VR + AM)", width: 2, height: 2, slot: "herb", healing: 65 },
   "frag-grenade": { name: "Granada de fragmentação", width: 1, height: 2, slot: "grenade" },
@@ -13,11 +13,14 @@ export const inventoryCatalog = {
   flashbang: { name: "Granada flashbang", width: 1, height: 2, slot: "grenade" },
   "incendiary-grenade": { name: "Granada incendiária", width: 1, height: 2, slot: "grenade" },
   molotov: { name: "Molotov", width: 1, height: 2, slot: "grenade" },
-  "antiviral-serum": { name: "Soro antiviral", width: 1, height: 2 },
+  "antiviral-serum": { name: "Soro antiviral", width: 1, height: 2, antiviral: true },
 };
 
+export const equipmentSlot = item => item.firearm ? "weapon" : item.slot;
+export const isUsableItem = item => Boolean(item.healing || item.antiviral);
+
 export const startingKits = {
-  dante: { weapon: "usp-s", ammo: 30, herb: "green-herb", melee: "knife", grenades: ["frag-grenade"] },
+  dante: { weapon: "glock-18", ammo: 30, herb: "green-herb", melee: "knife", grenades: ["frag-grenade"] },
   elisa: { weapon: "p2000", ammo: 15, herb: "mixed-herbs", melee: "crowbar", grenades: ["molotov"] },
   marcos: { weapon: "glock-18", ammo: 15, herb: "green-herb", melee: "knife",
     grenades: ["frag-grenade", "flashbang", "incendiary-grenade", "smoke-grenade"] },

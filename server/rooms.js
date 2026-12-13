@@ -1,13 +1,14 @@
-import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
 import { ROOM_ALPHABET, normalizeRoomCode, PLAYER_LIMIT, FIRST_STAGE } from "../shared/rooms.js";
 import { LEVEL_WORLD_KEYS } from "../shared/level-net.js";
-import { inventoryCatalog } from "../shared/starting-kit.js";
+import { inventoryCatalog, isUsableItem } from "../shared/starting-kit.js";
 import { openingMapSeconds, perspectiveSeconds, skipMajority, videoSeconds } from "../shared/cinematic.js";
 
 const FIREARMS = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].firearm));
-const HERBS = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot === "herb"));
+const HEALING_ITEMS = new Set(Object.keys(inventoryCatalog).filter(id => isUsableItem(inventoryCatalog[id])));
+const MELEE = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot === "melee"));
 const GRENADES = new Set(Object.keys(inventoryCatalog).filter(id => inventoryCatalog[id].slot === "grenade"));
 const DOOR_SOUNDS = new Set(["back", "open", "confirm", "select"]);
 const GAME_BUCKET = { capacity: 120, refill: 90 };
@@ -29,21 +30,23 @@ function cleanState(data) {
   };
 }
 
-function cleanEvent(data) {
+function cleanEvent(data, lastState) {
   const f = side(data.f);
+  const indoors = typeof data.in === "boolean" ? data.in : Boolean(lastState?.in);
   switch (data.e) {
     case "fire":
       return { e: "fire", f, ox: number(data.ox, -400, 60000), oy: number(data.oy, -2000, 4000),
-        dir: number(data.dir, -7, 7), hd: number(data.hd, -7, 7) };
+        dir: number(data.dir, -7, 7), hd: number(data.hd, -7, 7), in: indoors };
     case "knife":
+      return { e: "knife", f, melee: MELEE.has(data.melee) ? data.melee : undefined };
     case "reload":
       return { e: data.e, f };
     case "heal":
-      return { e: "heal", f, item: HERBS.has(data.item) ? data.item : "green-herb" };
+      return { e: "heal", f, item: HEALING_ITEMS.has(data.item) ? data.item : "green-herb" };
     case "throw": {
       const plan = data.plan && typeof data.plan === "object" ? data.plan : {};
       return { e: "throw", f, gt: GRENADES.has(data.gt) ? data.gt : "frag-grenade", cr: data.cr === true,
-        rf: number(data.rf, 0, 4), tr: number(data.tr, -900, 900),
+        rf: number(data.rf, 0, 4), tr: number(data.tr, -900, 900), in: indoors,
         plan: { ox: number(plan.ox, -400, 60000), oy: number(plan.oy, -2000, 4000), lx: number(plan.lx, -400, 60000),
           fl: number(plan.fl, -2000, 4000), arc: number(plan.arc, 0, 400), du: number(plan.du, .1, 4, 1) } };
     }
@@ -125,8 +128,26 @@ export function attachRooms(server) {
   const rooms = new Map();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 65536 });
   const secret = randomBytes(32);
+  const passwordKey = randomBytes(32);
   const sign = (type, value) => createHmac("sha256", secret).update(type + ":" + value).digest("hex");
   let directoryTimer;
+
+  function encryptRoomPassword(code, value, hash) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", passwordKey, iv);
+    cipher.setAAD(Buffer.from(code));
+    const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+    return { hash, iv, encrypted, tag: cipher.getAuthTag() };
+  }
+
+  function readRoomPassword(room) {
+    if (!room.password) return "";
+    const { iv, encrypted, tag } = room.password;
+    const decipher = createDecipheriv("aes-256-gcm", passwordKey, iv);
+    decipher.setAAD(Buffer.from(room.code));
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+  }
 
   wss.on("headers", (headers, request) => {
     if (request.roomBrowserCookie) {
@@ -336,7 +357,7 @@ export function attachRooms(server) {
         break;
       }
       case "e": {
-        const event = cleanEvent(data);
+        const event = cleanEvent(data, game.members.get(player.id).state);
         if (event) gamecast(room, { type: "game", k: "e", id: player.id, t: Date.now(), ...event }, player.id);
         break;
       }
@@ -444,7 +465,7 @@ export function attachRooms(server) {
           throw new RoomError("PASSWORD_REQUIRED", "Esta sala exige uma senha.");
         }
         const hash = sign(room.code, fields.password);
-        if (!timingSafeEqual(Buffer.from(hash), Buffer.from(room.password))) {
+        if (!timingSafeEqual(Buffer.from(hash), Buffer.from(room.password.hash))) {
           throw new RoomError("WRONG_PASSWORD", "Senha incorreta. Tente novamente.");
         }
       }
@@ -465,7 +486,7 @@ export function attachRooms(server) {
     }
     if (!membership) throw new RoomError("NOT_JOINED", "Entre em uma sala primeiro.");
     const { room, player } = membership;
-    if (["settings", "moderate", "admission", "start"].includes(action) && room.host !== player.id) {
+    if (["settings", "room-secret", "moderate", "admission", "start"].includes(action) && room.host !== player.id) {
       throw new RoomError("HOST_ONLY", "Apenas o líder pode executar esta ação.");
     }
 
@@ -503,7 +524,10 @@ export function attachRooms(server) {
         broadcast(room, { type: "chat", entry });
         break;
       }
+      case "room-secret":
+        return { password: readRoomPassword(room) };
       case "settings": {
+        if (fields.readPassword === true) return { password: readRoomPassword(room) };
         if ([fields.public, fields.waitlist, fields.locked].some((value) => typeof value !== "boolean")) {
           throw new RoomError("INVALID", "Configurações inválidas.");
         }
@@ -512,7 +536,8 @@ export function attachRooms(server) {
           if (typeof fields.password !== "string" || !fields.password.trim() || fields.password.length > 64) {
             throw new RoomError("PASSWORD_REQUIRED", "Digite uma senha de até 64 caracteres.");
           }
-          password = sign(room.code, fields.password);
+          const hash = sign(room.code, fields.password);
+          if (hash !== password?.hash) password = encryptRoomPassword(room.code, fields.password, hash);
         }
         if (password !== room.password) {
           for (const candidate of room.queue.values()) rejectCandidate(candidate, "PASSWORD_CHANGED", "A senha da sala mudou. Envie um novo pedido.");

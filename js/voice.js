@@ -1,7 +1,13 @@
+import { createMicDynamics, micPeakCurve, micRmsDb, PEAK_HEADROOM } from "./mic-dynamics.js";
+import micWorkletUrl from "./mic-dynamics.js?url";
+import { createMicNoiseFilter } from "./mic-noise.js";
+import { doorAcoustics, proximityVoice } from "./level-acoustics.js";
+
 const STORAGE_KEY = "sc_voice_settings";
 const SETTINGS_VERSION = 2;
 const NORMAL_VOLUME = 50;
-const MIC_REFERENCE_GAIN = 2.8;
+const MIC_REFERENCE_GAIN = 8.4;
+const PTT_RELEASE_MS = 280;
 const ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
@@ -12,12 +18,14 @@ const embedded = window.parent !== window && new URLSearchParams(location.search
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
 function sanitizeSettings(raw) {
-  const mode = VALID_MODES.has(raw?.mode) ? raw.mode : "always";
+  const mode = VALID_MODES.has(raw?.mode) ? raw.mode : "ptt";
   const deviceId = typeof raw?.deviceId === "string" && raw.deviceId ? raw.deviceId : "default";
   const micVolume = Number.isFinite(raw?.micVolume)
     ? clamp(Math.round(raw.micVolume / (raw.version === SETTINGS_VERSION ? 1 : 2)), 0, 100)
     : NORMAL_VOLUME;
-  return { mode, deviceId, micVolume, noiseSuppression: raw?.noiseSuppression === true };
+  const noiseStrength = Number.isFinite(raw?.noiseStrength) ? clamp(Math.round(raw.noiseStrength), 0, 100) : 50;
+  const micThreshold = Number.isFinite(raw?.micThreshold) ? clamp(Math.round(raw.micThreshold), 0, 100) : 0;
+  return { mode, deviceId, micVolume, micThreshold, noiseStrength, noiseSuppression: raw?.noiseSuppression !== false };
 }
 
 function readSettings() {
@@ -76,7 +84,13 @@ function createVoiceEngine() {
   let micCtx = null;
   let micSource = null;
   let micHighPass = null;
+  let micNoise = null;
+  let noiseStatus = "off";
   let micGain = null;
+  let micThresholdGate = null;
+  let micProcessor = null;
+  let micInputAnalyser = null;
+  let micDynamics = createMicDynamics();
   let transmitGain = null;
   let monitorGain = null;
   let monitorRequest = null;
@@ -99,13 +113,16 @@ function createVoiceEngine() {
   let sinkContainer = null;
 
   const pttCodes = new Set();
+  let pttRelease = null;
   const peers = new Map();
   const peerPrefs = new Map();
   const remoteTx = new Map();
   const activeRadios = new Map();
   const pendingSignals = new Map();
+  let localTransmittingRadio = false;
+  let activeLocalRadio = null;
   let lastTx = { speaking: false, radio: false };
-  let levelState = { active: false, cameraX: 0, sceneWidth: 1280, listenerX: 0, indoors: false, remotes: [] };
+  let levelState = { active: false };
 
   const emit = (name, detail) => events.dispatchEvent(new CustomEvent(name, { detail }));
   const emitState = () => emit("change", getState());
@@ -147,7 +164,8 @@ function createVoiceEngine() {
       monitorEnabled: Boolean(monitorRequest),
       monitoring,
       canMonitor: Boolean(AudioContextType),
-      canSuppressNoise: Boolean(navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression),
+      canSuppressNoise: Boolean(AudioContextType),
+      noiseStatus,
       peers: others,
     };
   }
@@ -264,7 +282,7 @@ function createVoiceEngine() {
   }
 
   function applyOutgoingGate() {
-    const pttHeld = pttCodes.size > 0;
+    const pttHeld = pttCodes.size > 0 || pttRelease !== null;
     const canCapture = Boolean(rawTrack) && permission === "granted";
     const transmitting = canCapture && settings.micVolume > 0 && (settings.mode === "always" || (settings.mode === "ptt" && pttHeld));
     const radio = canCapture && settings.micVolume > 0 && settings.mode !== "off" && pttHeld;
@@ -274,7 +292,7 @@ function createVoiceEngine() {
     if (rawTrack) rawTrack.enabled = transmitting || monitoring;
     if (outgoingTrack && outgoingTrack !== rawTrack) outgoingTrack.enabled = transmitting;
     if (micGain && micCtx) {
-      micGain.gain.setTargetAtTime(MIC_REFERENCE_GAIN * settings.micVolume / NORMAL_VOLUME, micCtx.currentTime, 0.018);
+      applyMicSettings();
       transmitGain.gain.setTargetAtTime(Number(transmitting), micCtx.currentTime, 0.018);
       applyMonitorVolume();
     }
@@ -282,8 +300,53 @@ function createVoiceEngine() {
       lastTx = { speaking: transmitting, radio };
       rooms.sendVoice({ k: "tx", speaking: transmitting, radio });
     }
+    if (radio !== localTransmittingRadio) {
+      localTransmittingRadio = radio;
+      updateRouting();
+    }
     if (!transmitting && !monitoring && micLevel !== 0) micLevel = 0;
     emitState();
+  }
+
+  function baseMicGain() {
+    return MIC_REFERENCE_GAIN * settings.micVolume / NORMAL_VOLUME;
+  }
+
+  function applyMicSettings() {
+    if (!micProcessor) return;
+    micProcessor.parameters.get("threshold").value = settings.micThreshold;
+    micProcessor.parameters.get("baseGain").value = baseMicGain();
+  }
+
+  function reportMicLevel(value) {
+    const next = micActive || monitoring ? value : 0;
+    if (next === micLevel) return;
+    micLevel = next;
+    emit("level", next);
+  }
+
+  async function enableMicProcessor(compressor) {
+    if (!micCtx.audioWorklet || !window.AudioWorkletNode) return;
+    try {
+      await micCtx.audioWorklet.addModule(micWorkletUrl);
+      const processor = new window.AudioWorkletNode(micCtx, "sc-mic-dynamics", {
+        channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
+        parameterData: { threshold: settings.micThreshold, baseGain: baseMicGain() },
+      });
+      processor.port.onmessage = ({ data }) => { if (micProcessor === processor) reportMicLevel(data); };
+      processor.addEventListener("processorerror", () => {
+        if (micProcessor !== processor) return;
+        micProcessor = null;
+        micAnalyser.disconnect(processor);
+        processor.disconnect();
+        micAnalyser.connect(micGain);
+      }, { once: true });
+      micProcessor = processor;
+      micAnalyser.connect(processor).connect(compressor);
+      micAnalyser.disconnect(micGain);
+    } catch {
+      // O grafo por AudioParam continua disponível se o worklet não carregar.
+    }
   }
 
   function applyMonitorVolume() {
@@ -315,6 +378,9 @@ function createVoiceEngine() {
       for (const track of micStream.getTracks()) track.stop();
     }
     micStream = stream;
+    micDynamics = createMicDynamics();
+    micProcessor?.port.postMessage("reset");
+    micNoise?.resetTone();
     const track = rawTrack = stream.getAudioTracks()[0] ?? null;
     track?.addEventListener("ended", () => {
       if (rawTrack !== track) return;
@@ -323,34 +389,51 @@ function createVoiceEngine() {
       applyOutgoingGate();
     }, { once: true });
     if (!micCtx && AudioContextType) {
-      micCtx = new AudioContextType();
+      try { micCtx = new AudioContextType({ sampleRate: 48000 }); } catch { micCtx = new AudioContextType(); }
       micHighPass = micCtx.createBiquadFilter();
       micHighPass.type = "highpass";
       micHighPass.frequency.value = 75;
       micHighPass.Q.value = .707;
       micGain = micCtx.createGain();
-      const limiter = micCtx.createDynamicsCompressor();
-      limiter.threshold.value = -12;
-      limiter.knee.value = 8;
-      limiter.ratio.value = 10;
-      limiter.attack.value = .003;
-      limiter.release.value = .15;
+      micGain.gain.value = baseMicGain();
+      micThresholdGate = micCtx.createGain();
+      micThresholdGate.gain.value = Number(settings.micThreshold === 0);
+      const compressor = micCtx.createDynamicsCompressor();
+      compressor.threshold.value = -10;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 2.2;
+      compressor.attack.value = .008;
+      compressor.release.value = .095;
+      const peakInput = micCtx.createGain();
+      peakInput.gain.value = 1 / PEAK_HEADROOM;
+      const peakGuard = micCtx.createWaveShaper();
+      peakGuard.curve = micPeakCurve();
       transmitGain = micCtx.createGain();
       transmitGain.gain.value = 0;
       monitorGain = micCtx.createGain();
       monitorGain.gain.value = 0;
       micAnalyser = micCtx.createAnalyser();
-      micAnalyser.fftSize = 256;
+      micAnalyser.fftSize = 1024;
+      micInputAnalyser = micCtx.createAnalyser();
+      micInputAnalyser.fftSize = 1024;
       micDest = micCtx.createMediaStreamDestination();
       const silent = micCtx.createGain();
       silent.gain.value = 0;
-      micHighPass.connect(micGain).connect(limiter);
-      limiter.connect(micAnalyser);
-      limiter.connect(transmitGain).connect(micDest);
-      limiter.connect(monitorGain).connect(micCtx.destination);
+      micNoise = createMicNoiseFilter(micCtx, micAnalyser, status => {
+        noiseStatus = status;
+        emitState();
+      });
+      micHighPass.connect(micNoise.input);
+      micNoise.filteredInput.connect(micInputAnalyser);
+      micAnalyser.connect(micGain).connect(micThresholdGate).connect(compressor).connect(peakInput).connect(peakGuard);
+      peakGuard.connect(transmitGain).connect(micDest);
+      peakGuard.connect(monitorGain).connect(micCtx.destination);
       micAnalyser.connect(silent);
       silent.connect(micCtx.destination);
       micCtx.addEventListener("statechange", applyOutgoingGate);
+      micNoise.setStrength(settings.noiseStrength / 100);
+      micNoise.setEnabled(settings.noiseSuppression);
+      enableMicProcessor(compressor);
     }
     if (micSource) micSource.disconnect();
     if (micCtx && micGain) {
@@ -368,25 +451,34 @@ function createVoiceEngine() {
   function startMeterLoop() {
     if (meterTimer || !micAnalyser) return;
     const samples = new Float32Array(micAnalyser.fftSize);
+    const input = new Float32Array(micInputAnalyser.fftSize);
+    let last = performance.now();
+    let nextUi = 0;
     meterTimer = setInterval(() => {
-      if (!micAnalyser || (!micActive && !monitoring) || micCtx?.state !== "running") {
-        if (micLevel !== 0) {
-          micLevel = 0;
-          emit("level", 0);
-        }
+      const now = performance.now();
+      const elapsed = Math.min(.2, (now - last) / 1000);
+      last = now;
+      if (micCtx.state !== "running") return;
+      const active = micActive || monitoring;
+      if (active) {
+        micInputAnalyser.getFloatTimeDomainData(input);
+        micNoise.update(elapsed, micRmsDb(input));
+      }
+      const confidence = micNoise.speechConfidence;
+      if (micProcessor) {
+        const parameter = micProcessor.parameters.get("confidence");
+        if (parameter.value !== confidence) parameter.value = confidence;
         return;
       }
-      micAnalyser.getFloatTimeDomainData(samples);
-      let energy = 0;
-      for (const sample of samples) energy += sample * sample;
-      const db = 20 * Math.log10(Math.max(.00001, Math.sqrt(energy / samples.length)));
-      const target = clamp((db + 54) * 100 / 48, 0, 100);
-      const next = Math.round(Math.max(target, micLevel * .73));
-      if (next !== micLevel) {
-        micLevel = next;
-        emit("level", next);
+      if (active) micAnalyser.getFloatTimeDomainData(samples);
+      const { gain, transmitting, level } = micDynamics(active ? samples : null, baseMicGain(), elapsed, settings.micThreshold, confidence);
+      micGain.gain.setTargetAtTime(gain, micCtx.currentTime, .012);
+      micThresholdGate.gain.setTargetAtTime(Number(transmitting), micCtx.currentTime, transmitting ? .004 : .045);
+      if (now >= nextUi) {
+        nextUi = now + 42;
+        reportMicLevel(Math.round(Math.max(level, micLevel * .73)));
       }
-    }, 90);
+    }, 20);
   }
 
   async function requestPermission(force = false, allowPrompt = false) {
@@ -403,7 +495,7 @@ function createVoiceEngine() {
     captureDeviceAttempt = targetDevice;
     const audioConstraints = {
       echoCancellation: true,
-      noiseSuppression: settings.noiseSuppression,
+      noiseSuppression: !AudioContextType && settings.noiseSuppression,
       autoGainControl: !AudioContextType,
       channelCount: { ideal: 1 },
     };
@@ -461,16 +553,24 @@ function createVoiceEngine() {
       el.muted = false;
       return {
         pokeAudio: () => el.play().catch(() => {}),
-        apply: ({ masterGain, lobby, radio }) => {
-          el.volume = clamp(masterGain * Math.max(lobby, radio), 0, 1);
+        apply: ({ masterGain, lobby, prox, radio }) => {
+          el.volume = clamp(masterGain * Math.max(lobby, prox, radio), 0, 1);
         },
         destroy: () => { el.srcObject = null; el.remove(); },
       };
     }
 
     const source = ctx.createMediaStreamSource(stream);
-    const userGain = ctx.createGain();
-    userGain.gain.value = 1;
+    const cleanComp = ctx.createDynamicsCompressor();
+    cleanComp.threshold.value = -24;
+    cleanComp.knee.value = 18;
+    cleanComp.ratio.value = 2.8;
+    cleanComp.attack.value = .005;
+    cleanComp.release.value = .16;
+    const cleanMakeup = ctx.createGain();
+    cleanMakeup.gain.value = 1.28;
+    const cleanUserGain = ctx.createGain();
+    const radioUserGain = ctx.createGain();
 
     // Lobby / normal direct branch
     const lobbyGain = ctx.createGain();
@@ -512,11 +612,11 @@ function createVoiceEngine() {
     const radioGain = ctx.createGain();
     radioGain.gain.value = 0;
 
-    source.connect(userGain);
-    userGain.connect(lobbyGain);
+    source.connect(cleanComp).connect(cleanMakeup).connect(cleanUserGain);
+    cleanUserGain.connect(lobbyGain);
     lobbyGain.connect(ctx.destination);
 
-    userGain.connect(proxHP);
+    cleanUserGain.connect(proxHP);
     proxHP.connect(proxLP);
     let proxTail = proxLP;
     if (proxPanner) {
@@ -530,7 +630,7 @@ function createVoiceEngine() {
     outdoorSend.connect(outdoorConv);
     indoorSend.connect(indoorConv);
 
-    userGain.connect(radioHP);
+    source.connect(radioUserGain).connect(radioHP);
     radioHP.connect(radioBP);
     radioBP.connect(radioLP);
     radioLP.connect(radioShaper);
@@ -550,9 +650,10 @@ function createVoiceEngine() {
           if (el.paused && el.volume > 0) el.play().catch(() => {});
         }
         const now = ctx.currentTime;
-        userGain.gain.setTargetAtTime(masterGain, now, 0.03);
+        cleanUserGain.gain.setTargetAtTime(masterGain, now, 0.03);
+        radioUserGain.gain.setTargetAtTime(masterGain, now, 0.03);
         lobbyGain.gain.setTargetAtTime(lobby, now, 0.04);
-        proxGain.gain.setTargetAtTime(prox, now, 0.04);
+        proxGain.gain.setTargetAtTime(prox, now, 0.085);
         proxLP.frequency.setTargetAtTime(cutoff, now, 0.05);
         if (proxPanner) proxPanner.pan.setTargetAtTime(pan, now, 0.04);
         outdoorSend.gain.setTargetAtTime(outdoorWet, now, 0.05);
@@ -563,7 +664,7 @@ function createVoiceEngine() {
         el.srcObject = null;
         el.remove();
         for (const node of [
-          source, userGain, lobbyGain, proxHP, proxLP, proxPanner, proxGain,
+          source, cleanComp, cleanMakeup, cleanUserGain, radioUserGain, lobbyGain, proxHP, proxLP, proxPanner, proxGain,
           outdoorSend, indoorSend, radioHP, radioBP, radioLP, radioShaper, radioComp, radioGain,
         ]) {
           try { node?.disconnect(); } catch {}
@@ -732,7 +833,7 @@ function createVoiceEngine() {
       pendingSignals.clear();
       if (activeRadios.size) {
         activeRadios.clear();
-        emit("radio-change", []);
+        publishRadio();
       }
       emitState();
       return;
@@ -754,6 +855,12 @@ function createVoiceEngine() {
     if (lastTx.speaking || lastTx.radio) rooms.sendVoice({ k: "tx", ...lastTx });
     updateRouting();
     emitState();
+  }
+
+  function publishRadio() {
+    const speakers = [...activeRadios.values()];
+    if (activeLocalRadio) speakers.push(activeLocalRadio);
+    emit("radio-change", speakers);
   }
 
   function updateRouting() {
@@ -788,24 +895,26 @@ function createVoiceEngine() {
       }
 
       const sameSpace = Boolean(remote.inside) === Boolean(levelState.indoors);
-      const onScreen = sameSpace && remote.x >= levelState.cameraX - 28 && remote.x <= levelState.cameraX + levelState.sceneWidth + 28;
-      if (onScreen) {
-        const dist = Math.abs(remote.x - levelState.listenerX);
-        const maxHear = Math.max(levelState.sceneWidth * 0.72, 950);
-        const norm = clamp((dist - 140) / Math.max(120, maxHear - 140), 0, 1);
-        const prox = Math.pow(1 - norm, 1.45);
-        const cutoff = 18000 - norm * 13800;
-        const pan = clamp((remote.x - levelState.listenerX) / 680, -0.88, 0.88);
-        const outdoorWet = levelState.indoors ? 0 : 0.14 + norm * 0.22;
-        const indoorWet = levelState.indoors ? 0.30 : 0;
-        peer.applyAudio({ masterGain, lobby: 0, prox, cutoff, pan, outdoorWet, indoorWet, radio: 0 });
-      } else if (tx.radio && !muted) {
+      if (!sameSpace) {
+        const { closeness, volume, cutoff, pan } = doorAcoustics(remote.x, levelState.listenerX, levelState.doorX, 650);
+        const radio = tx.radio ? 1 - clamp(closeness * 4, 0, 1) : 0;
+        if (radio > 0 && !muted) {
+          nextRadios.set(id, { id, name: remote.name, character: remote.character });
+          if (!prevRadios.has(id)) newBeep = true;
+        }
+        peer.applyAudio({ masterGain, lobby: 0, prox: volume, cutoff, pan, outdoorWet: 0,
+          indoorWet: levelState.indoors ? .21 : 0, radio });
+        continue;
+      }
+      const { volume, cutoff, pan, falloff } = proximityVoice(remote.x, levelState.listenerX);
+      const radio = tx.radio ? clamp((falloff - .45) / .47, 0, 1) : 0;
+      if (radio > .04 && !muted) {
         nextRadios.set(id, { id, name: remote.name, character: remote.character });
         if (!prevRadios.has(id)) newBeep = true;
-        peer.applyAudio({ masterGain, lobby: 0, prox: 0, cutoff: 18000, pan: 0, outdoorWet: 0, indoorWet: 0, radio: 1 });
-      } else {
-        peer.applyAudio({ masterGain, lobby: 0, prox: 0, cutoff: 18000, pan: 0, outdoorWet: 0, indoorWet: 0, radio: 0 });
       }
+      const outdoorWet = levelState.indoors ? 0 : .14 + falloff * .22;
+      const indoorWet = levelState.indoors ? .30 : 0;
+      peer.applyAudio({ masterGain, lobby: 0, prox: volume * (1 - radio), cutoff, pan, outdoorWet, indoorWet, radio });
     }
 
     if (radioNoiseGain && playCtx) {
@@ -828,22 +937,40 @@ function createVoiceEngine() {
       }
     }
 
-    if (changed) {
-      emit("radio-change", [...activeRadios.values()]);
+    const local = levelState.active && localTransmittingRadio ? levelState.localRadio : null;
+    const localChanged = local?.name !== activeLocalRadio?.name || local?.character !== activeLocalRadio?.character;
+    if (localChanged) {
+      if (local && !activeLocalRadio) newBeep = true;
+      activeLocalRadio = local ? { ...local, local: true } : null;
+    }
+    if (changed || localChanged) {
+      publishRadio();
       emitState();
     }
     if (newBeep) emit("radio-beep");
   }
 
   function setPttKey(code, active) {
-    const had = pttCodes.size > 0;
-    if (active) pttCodes.add(code);
-    else pttCodes.delete(code);
-    if ((pttCodes.size > 0) !== had) applyOutgoingGate();
+    if (active) {
+      clearTimeout(pttRelease);
+      pttRelease = null;
+      pttCodes.add(code);
+      applyOutgoingGate();
+    } else if (pttCodes.delete(code) && !pttCodes.size) {
+      if (micActive && settings.mode !== "off") {
+        pttRelease = setTimeout(() => {
+          pttRelease = null;
+          applyOutgoingGate();
+        }, PTT_RELEASE_MS);
+        emitState();
+      } else applyOutgoingGate();
+    }
   }
 
   function clearPtt() {
-    if (!pttCodes.size) return;
+    if (!pttCodes.size && pttRelease === null) return;
+    clearTimeout(pttRelease);
+    pttRelease = null;
     pttCodes.clear();
     applyOutgoingGate();
   }
@@ -910,6 +1037,7 @@ function createVoiceEngine() {
     setMode(mode) {
       if (!VALID_MODES.has(mode) || mode === settings.mode) return;
       saveSettings({ ...settings, mode });
+      if (mode === "off") clearPtt();
       if (mode !== "off") ensureMicPermission();
       applyOutgoingGate();
     },
@@ -922,15 +1050,27 @@ function createVoiceEngine() {
     setNoiseSuppression(enabled) {
       if (settings.noiseSuppression === enabled) return;
       saveSettings({ ...settings, noiseSuppression: enabled });
-      if (rawTrack?.applyConstraints) {
-        rawTrack.applyConstraints({ ...rawTrack.getConstraints(), noiseSuppression: enabled }).catch(() => requestPermission(true));
-      }
+      micNoise?.setEnabled(enabled);
+    },
+    setNoiseStrength(value) {
+      if (!Number.isFinite(value)) return;
+      const noiseStrength = clamp(Math.round(value), 0, 100);
+      if (noiseStrength === settings.noiseStrength) return;
+      micNoise?.setStrength(noiseStrength / 100);
+      saveSettings({ ...settings, noiseStrength });
     },
     setMicVolume(volume) {
       const next = clamp(Math.round(volume), 0, 100);
       if (next === settings.micVolume) return;
       saveSettings({ ...settings, micVolume: next });
       applyOutgoingGate();
+    },
+    setMicThreshold(value) {
+      if (!Number.isFinite(value)) return;
+      const micThreshold = clamp(Math.round(value), 0, 100);
+      if (micThreshold === settings.micThreshold) return;
+      saveSettings({ ...settings, micThreshold });
+      applyMicSettings();
     },
     setPeerVolume(id, volume) {
       const pref = getPeerPref(id);
@@ -949,7 +1089,7 @@ function createVoiceEngine() {
       emitState();
     },
     setLevelState(next) {
-      levelState = next?.active ? next : { active: false, cameraX: 0, sceneWidth: 1280, listenerX: 0, indoors: false, remotes: [] };
+      levelState = next?.active ? next : { active: false };
       updateRouting();
     },
   };
@@ -980,7 +1120,8 @@ if (embedded) {
     };
     const onKeyUp = (event) => releaseCode(event.code);
     const releaseAll = () => {
-      for (const code of [...heldCodes]) releaseCode(code);
+      heldCodes.clear();
+      parentVoice.clearPtt();
     };
     window.addEventListener("pointerdown", unlock, true);
     window.addEventListener("keydown", onKeyDown, true);
