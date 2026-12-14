@@ -1,17 +1,38 @@
 import { LEVEL_BLEEDOUT_SECONDS, LEVEL_HELP_SECONDS } from "../shared/level-net.js";
+import { movementPace, rollDistance } from "./level-motion.js";
+import { defaultMaxHealth, spendStamina, sprintStaminaRate } from "./level-survival.js";
 
 export const rollDuration = .66;
+export const rollStaminaCost = rollDistance(rollDuration) / movementPace.run * sprintStaminaRate;
 export const radioRaiseDuration = .26;
 export const radioLowerDuration = .27;
+const hitProtection = .58;
+const escapeDuration = .43;
+const lockpickTimings = Array.from({ length: 24 }, (_, index) => {
+  const frame = index < 16 ? index % 8 : index - 8;
+  return { frame, duration: frame < 8 ? .115 : frame === 10 ? .29 : frame === 11 ? .33 : .156 };
+});
+const lockpickDuration = lockpickTimings.reduce((total, { duration }) => total + duration, 0);
+
+export function lockpickPoseAt(time) {
+  let elapsed = time % lockpickDuration;
+  for (const { frame, duration } of lockpickTimings) {
+    if (elapsed < duration) return (frame + .5) / 16;
+    elapsed -= duration;
+  }
+  return .5 / 16;
+}
 
 const fraction = (value, duration) => Math.min(1, Math.max(0, value / duration));
 const progress = (track, time, duration) => ({ track, progress: fraction(time, duration) });
 const loop = (track, time, duration) => progress(track, time % duration, duration);
 
 export function beginRoll(player, direction) {
+  if (!spendStamina(player.survival, rollStaminaCost)) return false;
   player.ability = { kind: "roll", age: 0, duration: rollDuration, direction };
   player.speed = 0;
   player.bodyTurn = null;
+  return true;
 }
 
 export function beginHelp(player, receiving) {
@@ -22,24 +43,37 @@ export function beginHelp(player, receiving) {
 
 export function escapeGrapple(player) {
   if (player.ability?.kind !== "restrained") return false;
-  player.ability = { kind: "escape", age: 0, duration: .78 };
-  player.invulnerable = 1.62;
+  player.ability = { kind: "escape", age: 0, duration: escapeDuration };
+  player.invulnerable = escapeDuration + hitProtection;
   return true;
 }
 
-export function damagePlayer(player, amount, grapple = false) {
-  if (player.condition || player.invulnerable > 0 || player.ability || player.climb) return false;
-  player.survival.health = Math.max(0, player.survival.health - amount);
+export function damagePlayer(player, amount, grapple = false, source) {
+  if (amount <= 0 || player.condition || player.invulnerable > 0 || player.ability) return false;
+  const survival = player.survival;
+  // Cada ponto de durabilidade absorve dois pontos de dano, até 33% do golpe.
+  const armorLoss = Math.min(Math.max(0, survival.armor ?? 0), amount * .165);
+  if (armorLoss > 0) survival.armor -= armorLoss;
+  const previousHealth = survival.health;
+  survival.health = Math.max(0, previousHealth - (amount - armorLoss * 2));
+  if (source === "enemy") {
+    const maxHealth = survival.maxHealth ?? defaultMaxHealth;
+    const infection = survival.health === 0 ? 15 : (previousHealth - survival.health) / maxHealth * 100 / 6;
+    survival.infection = Math.min(100, (survival.infection ?? 0) + infection);
+  }
   player.attack = null;
   player.speed = 0;
   player.turn = null;
+  player.bodyTurn = null;
   if (player.survival.health === 0) {
+    player.climb = null;
     player.condition = "downed";
     player.bleedout = LEVEL_BLEEDOUT_SECONDS;
   } else {
-    player.ability = grapple ? { kind: "restrained", age: 0, duration: 2.2 }
-      : { kind: "damage", age: 0, duration: .59 };
-    player.invulnerable = grapple ? 2.9 : 1.25;
+    const restrained = grapple && !player.climb;
+    player.ability = restrained ? { kind: "restrained", age: 0, duration: .8 }
+      : { kind: "damage", age: 0, duration: .34 };
+    player.invulnerable = player.ability.duration + hitProtection + (restrained ? escapeDuration : 0);
   }
   return true;
 }
@@ -50,16 +84,17 @@ export function stepAbilities(player, delta) {
   if (ability) {
     ability.age += delta;
     if (ability.age >= ability.duration) {
+      if (ability.kind === "restrained") {
+        escapeGrapple(player);
+        return;
+      }
       player.ability = null;
       if (ability.kind === "roll") player.speed = 0;
       if (ability.kind === "helped") {
         player.condition = null;
         player.bleedout = 0;
-        player.survival.health = 35;
+        player.survival.health = Math.min(35, player.survival.maxHealth ?? defaultMaxHealth);
         player.invulnerable = 2.6;
-      }
-      if (ability.kind === "restrained") {
-        player.ability = { kind: "escape", age: 0, duration: .78 };
       }
       if (ability.kind === "dying") player.condition = "dead";
     }
@@ -98,7 +133,7 @@ export function abilityPose(player, time) {
     const downFor = LEVEL_BLEEDOUT_SECONDS - player.bleedout;
     return loop(Math.abs(player.speed) > 3 ? "crawl" : "downed", Math.min(time, downFor), 1.55);
   }
-  if (climb) return { track: climb.route.kind, progress: climb.cycle };
+  if (climb) return { track: climb.track, progress: climb.cycle };
   if (!radio) return null;
   if (radio.kind === "radioTalk") return loop(radio.kind, radio.age, .65);
   return progress(radio.kind, radio.age, radio.kind === "radioRaise" ? radioRaiseDuration : radioLowerDuration);

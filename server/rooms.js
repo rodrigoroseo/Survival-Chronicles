@@ -2,8 +2,10 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomInt, r
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
 import { ROOM_ALPHABET, normalizeRoomCode, PLAYER_LIMIT, FIRST_STAGE } from "../shared/rooms.js";
-import { LEVEL_BASE_Y, LEVEL_ENEMY_COUNT, LEVEL_ENEMY_DAMAGE, LEVEL_POSES, LEVEL_WORLD_KEYS } from "../shared/level-net.js";
+import { doorUnlockKey, interiorId, LEVEL_BASE_Y, LEVEL_ENEMY_COUNT, LEVEL_ENEMY_DAMAGE, LEVEL_POSES,
+  LEVEL_WORLD_KEYS } from "../shared/level-net.js";
 import { LEVEL_BLEEDOUT_SECONDS, LEVEL_HELP_HEIGHT, LEVEL_HELP_RANGE, LEVEL_HELP_SECONDS } from "../shared/level-net.js";
+import { assignEnemyPursuits, createEnemyMotion, enemyMotionSnapshot, moveEnemy } from "../shared/level-enemy-motion.js";
 import { inventoryCatalog, isUsableItem } from "../shared/starting-kit.js";
 import { openingMapSeconds, perspectiveSeconds, skipMajority, videoSeconds } from "../shared/cinematic.js";
 import { createLevelInventory, transferInventory, updateLevelInventory } from "./level-inventory.js";
@@ -26,10 +28,10 @@ function cleanState(data) {
   const crouched = data.c === true;
   return {
     x: number(data.x, -400, 60000), v: number(data.v, -900, 900), i: Math.sign(number(data.i, -1, 1)),
-    y: number(data.y, 0, LEVEL_BASE_Y, LEVEL_BASE_Y), g: data.g !== false,
+    y: number(data.y, 0, LEVEL_BASE_Y, LEVEL_BASE_Y), g: data.g !== false, b: data.b === true,
     r: data.r === true, c: crouched, a: data.a === true, la: !crouched && data.a !== true && data.la === true,
     wh: number(data.wh, -7, 7), lh: number(data.lh, -7, 7), lt: number(data.lt, -7, 7),
-    tf: side(data.tf), f: side(data.f), in: data.in === true,
+    tf: side(data.tf), f: side(data.f), in: interiorId(data.in),
     pg: !crouched && GRENADES.has(data.pg) ? data.pg : "", w: FIREARMS.has(data.w) ? data.w : "usp-s",
     pose: LEVEL_POSES.has(data.pose?.[0]) ? [data.pose[0], number(data.pose[1], 0, 1)] : null,
     condition: ["downed", "dying", "dead"].includes(data.condition) ? data.condition : null,
@@ -39,7 +41,7 @@ function cleanState(data) {
 
 function cleanEvent(data, lastState) {
   const f = side(data.f);
-  const indoors = typeof data.in === "boolean" ? data.in : Boolean(lastState?.in);
+  const indoors = interiorId(data.in ?? lastState?.in);
   switch (data.e) {
     case "fire":
       return { e: "fire", f, ox: number(data.ox, -400, 60000), oy: number(data.oy, -2000, 4000),
@@ -364,6 +366,7 @@ export function attachRooms(server) {
         updateLevelInventory(member.inventory, data.inventory, data.iv);
         state.inventory = member.inventory.items.map(({ type, column, row, width, height }) => ({ type, column, row, width, height }));
         member.state = state;
+        member.seenAt = now;
         gamecast(room, { type: "game", k: "s", id: player.id, t: Date.now(), ...state }, player.id);
         break;
       }
@@ -379,13 +382,12 @@ export function attachRooms(server) {
         break;
       case "hit": {
         const state = game.members.get(player.id).state;
-        if (!state || state.in || !Number.isInteger(data.enemy) || data.enemy < 0 || data.enemy >= LEVEL_ENEMY_COUNT
+        if (!state || !Number.isInteger(data.enemy) || data.enemy < 0 || data.enemy >= LEVEL_ENEMY_COUNT
           || !Object.hasOwn(LEVEL_ENEMY_DAMAGE, data.kind)) break;
-        const health = game.enemies[data.enemy];
-        if (health <= 0) break;
-        const remaining = Math.max(0, health - LEVEL_ENEMY_DAMAGE[data.kind]);
-        game.enemies[data.enemy] = remaining;
-        gamecast(room, { type: "game", k: "enemy", enemy: data.enemy, health: remaining });
+        const enemy = game.enemyMotion[data.enemy];
+        if (enemy.health <= 0 || enemy.interior !== state.in) break;
+        enemy.health = Math.max(0, enemy.health - LEVEL_ENEMY_DAMAGE[data.kind]);
+        gamecast(room, { type: "game", k: "enemy", enemy: data.enemy, health: enemy.health });
         break;
       }
     }
@@ -647,15 +649,17 @@ export function attachRooms(server) {
           throw new RoomError("LEVEL_WAITING", "Aguarde o carregamento dos outros jogadores.");
         }
         const game = (room.game ??= { startedAt: round?.levelAt ?? Date.now(), members: new Map(), world: {},
-          enemies: Array(LEVEL_ENEMY_COUNT).fill(100), inventories: new Map() });
+          enemyMotion: createEnemyMotion(), inventories: new Map() });
         const state = game.members.get(player.id)?.state ?? null;
         const inventory = game.inventories.get(player.id) ?? createLevelInventory(player.character);
         game.inventories.set(player.id, inventory);
-        game.members.set(player.id, { state, inventory });
+        game.members.set(player.id, { state, inventory, seenAt: performance.now() });
         gamecast(room, { type: "game", k: "join", id: player.id, name: player.name, character: player.character,
           t: Date.now(), state }, player.id);
         return {
-          startedAt: game.startedAt, serverNow: Date.now(), world: game.world, enemies: game.enemies, inventory,
+          startedAt: game.startedAt, serverNow: Date.now(), world: game.world, inventory,
+          enemies: game.enemyMotion.map(enemy => enemy.health),
+          enemyMotion: enemyMotionSnapshot(game.enemyMotion),
           members: [...game.members].filter(([id]) => id !== player.id).map(([id, member]) => {
             const other = room.players.get(id);
             return { id, name: other?.name ?? "", character: other?.character, state: member.state };
@@ -799,6 +803,26 @@ export function attachRooms(server) {
     ping(socket);
   });
 
+  let previousEnemyTick = performance.now();
+  const enemyUpdates = setInterval(() => {
+    const now = performance.now();
+    const elapsed = Math.min(.15, (now - previousEnemyTick) / 1000);
+    previousEnemyTick = now;
+    for (const room of rooms.values()) {
+      const game = room.game;
+      if (!game?.members.size || !game.enemyMotion.some(enemy => enemy.health > 0)) continue;
+      const targets = [...game.members.values()].filter(({ state, seenAt }) => state && now - seenAt < 2000)
+        .map(({ state }) => ({ ...state, grounded: state.g, interior: state.in }));
+      const doorIsUnlocked = id => game.world[doorUnlockKey(id)] === true;
+      const pursuit = assignEnemyPursuits(game.enemyMotion, targets, doorIsUnlocked);
+      const time = (Date.now() - game.startedAt) / 1000;
+      for (const enemy of game.enemyMotion) {
+        if (enemy.health > 0) moveEnemy(enemy, targets, time, elapsed, pursuit.get(enemy.id), doorIsUnlocked);
+      }
+      gamecast(room, { type: "game", k: "enemies", motion: enemyMotionSnapshot(game.enemyMotion) });
+    }
+  }, 85);
+  enemyUpdates.unref();
   const heartbeat = setInterval(() => {
     for (const socket of wss.clients) {
       if (socket.readyState !== WebSocket.OPEN) continue;
@@ -807,6 +831,9 @@ export function attachRooms(server) {
     }
   }, PING_INTERVAL);
   heartbeat.unref();
-  wss.once("close", () => clearInterval(heartbeat));
+  wss.once("close", () => {
+    clearInterval(heartbeat);
+    clearInterval(enemyUpdates);
+  });
   return wss;
 }

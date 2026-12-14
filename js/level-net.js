@@ -87,6 +87,9 @@ export function createLevelNet(session, handlers) {
       case "enemy":
         handlers.enemy(packet.enemy, packet.health);
         break;
+      case "enemies":
+        handlers.enemyMotion(packet.motion, false);
+        break;
       case "revive":
         handlers.revive(packet.x);
         break;
@@ -134,6 +137,7 @@ export function createLevelNet(session, handlers) {
         handlers.world(key);
       }
       snapshot.enemies?.forEach((health, id) => handlers.enemy(id, health));
+      if (snapshot.enemyMotion) handlers.enemyMotion(snapshot.enemyMotion, true);
       if (snapshot.inventory) handlers.inventory(snapshot.inventory);
       joined = true;
       // Objetivos que este jogador concluiu enquanto estava fora do ar chegam a todos.

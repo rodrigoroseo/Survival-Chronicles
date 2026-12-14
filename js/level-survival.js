@@ -1,5 +1,7 @@
 import { createStartingItems, equipmentSlot, inventoryCatalog, startingKits } from "../shared/starting-kit.js";
 
+export const defaultMaxHealth = 100;
+
 const shortcutStorage = character => `sc_weapon_shortcuts_${character}`;
 
 function loadShortcuts(character, primary) {
@@ -39,8 +41,8 @@ export function createSurvivalState(character, roomCode) {
   const inventory = createStartingItems(character);
   const magazines = { [kit.weapon]: 12 };
   return {
-    health: 100, stamina: 100, armor: 100, infection: 0,
-    exhausted: false, staminaDelay: 0,
+    health: defaultMaxHealth, maxHealth: defaultMaxHealth, stamina: 100, armor: 100, infection: 0,
+    exhausted: false, staminaDelay: 0, staminaDenials: 0, staminaEffortBlocked: false,
     character, kit, inventory, capacity: 12,
     ...startingEquipment(character, roomCode),
     shortcuts: loadShortcuts(character, kit.weapon),
@@ -52,16 +54,39 @@ export function createSurvivalState(character, roomCode) {
   };
 }
 
-export function updateStamina(state, sprinting, seconds) {
-  if (sprinting) {
-    state.stamina = Math.max(0, state.stamina - seconds * 28);
-    state.staminaDelay = .8;
-    if (state.stamina === 0) state.exhausted = true;
+export const sprintStaminaRate = 28;
+
+const infectionStaminaPenalty = state => Math.min(100, Math.max(0, state.infection ?? 0)) / 200;
+
+function drainStamina(state, amount) {
+  state.stamina = Math.max(0, state.stamina - amount);
+  state.staminaDelay = .8;
+  if (state.stamina === 0) state.exhausted = true;
+}
+
+export function spendStamina(state, amount) {
+  const cost = amount * (1 + infectionStaminaPenalty(state));
+  if (state.stamina < cost) {
+    state.staminaDenials = (state.staminaDenials ?? 0) + 1;
+    return false;
+  }
+  drainStamina(state, cost);
+  return true;
+}
+
+export function setStaminaEffortBlocked(state, blocked) {
+  if (blocked && !state.staminaEffortBlocked) state.staminaDenials = (state.staminaDenials ?? 0) + 1;
+  state.staminaEffortBlocked = blocked;
+}
+
+export function updateStamina(state, effort, seconds) {
+  if (effort > 0 && seconds > 0) {
+    drainStamina(state, seconds * sprintStaminaRate * effort * (1 + infectionStaminaPenalty(state)));
     return;
   }
   const recovery = Math.max(0, seconds - state.staminaDelay);
   state.staminaDelay = Math.max(0, state.staminaDelay - seconds);
-  state.stamina = Math.min(100, state.stamina + recovery * 14);
+  state.stamina = Math.min(100, state.stamina + recovery * 14 * (1 - infectionStaminaPenalty(state)));
   if (state.stamina >= 24) state.exhausted = false;
 }
 

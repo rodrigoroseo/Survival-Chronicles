@@ -16,7 +16,7 @@ export const inventoryCatalog = {
   "antiviral-serum": { name: "Soro antiviral", width: 1, height: 2, antiviral: true, useAnimation: "apply" },
   "test-healing-spray": { name: "Spray curativo (teste)", width: 1, height: 2, healing: 15, useAnimation: "apply" },
   "test-syringe": { name: "Seringa de cura (teste)", width: 1, height: 2, healing: 25, useAnimation: "apply" },
-  gazua: { name: "Gazua", width: 1, height: 1 },
+  gazua: { name: "Gazua", width: 1, height: 2 },
 };
 
 export const equipmentSlot = item => item.firearm ? "weapon" : item.slot;

@@ -3,12 +3,13 @@
 // continuamente pela posição real. Assim a animação fica fiel e suave mesmo com pacotes espaçados.
 // Eles são desenhados como "atores" da cena, por isso só aparecem dentro do cone de visão local.
 
-import { aimDrawTime, followBody, followHeading, soften, worldAimHeading } from "./level-aim.js";
+import { aimDrawTime, followBody, followHeading, shotInterval, soften, worldAimHeading } from "./level-aim.js";
 import { canAct, movementPace, stancePace, updateTravel, walkStrideLength } from "./level-motion.js";
 import { grenadeThrow, meleeActionFor, reloadAction } from "./level-player-art.js";
 import { playLevelSound } from "./level-sound.js";
 import { doorAcoustics } from "./level-acoustics.js";
-import { LEVEL_HELP_HEIGHT, LEVEL_HELP_RANGE } from "../shared/level-net.js";
+import { houseRooms } from "../shared/level-elevation.js";
+import { interiorId, LEVEL_HELP_HEIGHT, LEVEL_HELP_RANGE } from "../shared/level-net.js";
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 // Distância máxima, em unidades da fase, em que cada som ainda é audível.
@@ -17,7 +18,8 @@ const hearing = { fire: 2700, knife: 950, soft: 560, heavy: 860, aim: 460, reloa
 const doorSounds = { select: ["aim", 1.25, .55], back: ["aim", .8, .5], open: ["heavy", .7, .55], confirm: ["heavy", .55, .85] };
 const staleAfter = 7000;
 const fallbackWeapon = "usp-s";
-const fixedPoses = new Set(["ladder", "stairs", "rollForward", "rollBackward", "damage", "restrained", "escape",
+const fixedPoses = new Set(["ladder", "stairs", "stairsDown", "stepUp", "stepDown",
+  "rollForward", "rollBackward", "damage", "restrained", "escape",
   "downed", "crawl", "helping", "helped", "dying"]);
 
 export function createRemoteCrew({ playerArt, combat, grenades, groundY, listener }) {
@@ -31,7 +33,8 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     const sameSpace = inside === me.inside;
     const reach = hearing[kind] ?? 600;
     if (!sameSpace) {
-      const { volume, pan, cutoff } = doorAcoustics(x, me.x, me.doorX, reach);
+      const sourceDoorX = houseRooms.get(inside)?.door.x;
+      const { volume, pan, cutoff } = doorAcoustics(x, me.x, sourceDoorX ?? me.doorX, reach, me.doorX ?? sourceDoorX);
       if (volume >= .012) playLevelSound(kind, strength * volume, rate, { pan, cutoff });
       return;
     }
@@ -59,7 +62,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
       net: { at: 0, x: 0, y: groundY, speed: 0, input: 0, running: false, crouched: false, aiming: false, flashlight: false,
         weaponHeading: .14, lookHeading: .14, lookTilt: .14, targetFacing: 1, grenade: "" },
     };
-    remote.actor = { draw: (ctx, frame) => draw(remote, ctx, frame),
+    remote.actor = { position: player, draw: (ctx, frame) => draw(remote, ctx, frame),
       flashlight: frame => player.flashlight ? playerArt.flashlightBeam(player, frame.time, frame.reduceMotion) : null };
     return remote;
   }
@@ -90,6 +93,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     net.y = s.y ?? groundY;
     net.speed = s.v;
     net.input = s.i;
+    net.blocked = s.b;
     net.running = s.r;
     net.crouched = s.c;
     net.aiming = s.a;
@@ -100,15 +104,21 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     net.targetFacing = s.tf;
     net.facing = s.f;
     net.grenade = s.pg;
+    const lastTrack = player.specialPose?.track;
+    const resumingWalk = !s.pose && (lastTrack === "ladder" || lastTrack === "stepUp" || lastTrack === "stepDown");
     player.specialPose = s.pose ? { track: s.pose[0], progress: s.pose[1] } : null;
     player.grounded = s.g !== false;
+    if (resumingWalk && player.grounded) player.speed = net.speed;
     player.condition = s.condition;
     player.bleedout = s.bleedout;
-    remote.inside = s.in;
+    const inside = interiorId(s.in);
+    const changedRoom = inside !== remote.inside;
+    remote.inside = inside;
+    player.interior = inside;
     remote.inventory = s.inventory;
     remote.heardAt = performance.now();
     if (s.w) player.survival.weapon = s.w;
-    if (!remote.seen) {
+    if (!remote.seen || changedRoom) {
       remote.seen = true;
       player.x = s.x;
       player.y = net.y;
@@ -155,7 +165,10 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     if (!planted) p.targetFacing = n.targetFacing;
     const runPace = direction === p.targetFacing ? movementPace.run : movementPace.backpedal;
     const pace = Math.min(limit, p.running ? runPace : movementPace.walk);
-    if (planted && canAct(p)) {
+    if (n.blocked) {
+      p.speed = p.runBlend = 0;
+      p.turn = null;
+    } else if (planted && canAct(p)) {
       p.speed = 0;
     } else {
       updateTravel(p, direction, pace, delta);
@@ -226,11 +239,13 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     if (!remote?.seen) return;
     const p = remote.player;
     switch (e.e) {
-      case "fire":
-        combat.fire({ x: e.ox, y: e.oy }, e.dir, groundY, e.hd, e.in ?? remote.inside);
-        p.attack = { kind: "fire", age: 0, duration: .27, heading: e.hd };
-        hear("fire", 1, 1, e.ox, e.in ?? remote.inside);
+      case "fire": {
+        const inside = interiorId(e.in ?? remote.inside);
+        combat.fire({ x: e.ox, y: e.oy }, e.dir, inside ? p.y : groundY, e.hd, inside);
+        p.attack = { kind: "fire", age: 0, duration: shotInterval, heading: e.hd };
+        hear("fire", 1, 1, e.ox, inside);
         break;
+      }
       case "knife": {
         if (e.melee) p.survival.melee = e.melee;
         if (canAct(p)) {
@@ -260,7 +275,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
         p.preparingGrenade = null;
         p.attack = {
           kind: "throw", age: Math.min(delay, grenadeThrow.cue - .001), ...grenadeThrow,
-          raisedFor: e.rf, travel: e.tr, type: e.gt, indoors: e.in ?? remote.inside,
+          raisedFor: e.rf, travel: e.tr, type: e.gt, indoors: interiorId(e.in ?? remote.inside),
           plan: { origin: { x: e.plan.ox, y: e.plan.oy }, landingX: e.plan.lx, floor: e.plan.fl, arc: e.plan.arc, duration: e.plan.du },
         };
         break;
@@ -303,7 +318,8 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     voiceTargets() {
       // A conexão de voz é independente dos pacotes de posição e da visibilidade do ator.
       return [...members.values()].filter(remote => remote.seen)
-        .map(remote => ({ id: remote.id, name: remote.name, character: remote.character, x: remote.player.x, inside: remote.inside }));
+        .map(remote => ({ id: remote.id, name: remote.name, character: remote.character, x: remote.player.x,
+          inside: remote.inside, doorX: houseRooms.get(remote.inside)?.door.x }));
     },
     inventoryTargets() {
       const limit = performance.now() - staleAfter;

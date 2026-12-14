@@ -1,16 +1,13 @@
 import openingDoor from "../src/levels/cutscenes/open-door.mp4";
+import { houseDoors, houseRooms } from "../shared/level-elevation.js";
 import { createLockArt } from "./lock-pick-art.js";
 import { createLockAttempt } from "./lock-pick-attempt.js";
+import { lockpickPoseAt } from "./level-abilities.js";
+import { sampleExposure } from "./level-vision.js";
 
 const toRadians = Math.PI / 180;
 
-export function createLevelDoor(part, play, focusScene, changeInterior, beginInteraction, hooks) {
-  const position = {
-    x: part.x + 1687 * part.scale,
-    y: part.y + 483 * part.scale,
-    width: 56 * part.scale,
-    height: 145 * part.scale,
-  };
+export function createLevelDoor(play, focusScene, changeInterior, beginInteraction, hooks) {
   const prompt = document.getElementById("level-door-prompt");
   const promptText = prompt.querySelector("span");
   const panel = document.getElementById("level-lock");
@@ -22,23 +19,9 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
   const strikeButton = panel.querySelector(".lock-strike");
   const cancel = panel.querySelector(".lock-cancel");
   movie.src = openingDoor;
-  const stone = document.createElement("canvas");
-  stone.width = 46;
-  stone.height = 72;
-  stone.getContext("2d").drawImage(part.image, 124, 479, stone.width, stone.height, 0, 0, stone.width, stone.height);
-  const masonry = document.createElement("canvas");
-  masonry.width = 181;
-  masonry.height = 185;
-  const masonryPaint = masonry.getContext("2d");
-  masonryPaint.drawImage(part.image, 1601, 448, masonry.width, masonry.height, 0, 0, masonry.width, masonry.height);
-  const fade = masonryPaint.createRadialGradient(99, 111, 46, 99, 105, 99);
-  fade.addColorStop(0, "#000");
-  fade.addColorStop(1, "transparent");
-  masonryPaint.globalCompositeOperation = "destination-in";
-  masonryPaint.fillStyle = fade;
-  masonryPaint.fillRect(0, 0, masonry.width, masonry.height);
+  const unlocked = new Set();
+  let position = houseDoors[0];
   let active = false;
-  let unlocked = false;
   let inside = false;
   let inReach = false;
   let attempt;
@@ -49,9 +32,13 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
   let finishingMovie = false;
   let exitFade;
   let fadeAnimation;
-  let stonePattern;
   let panelWidth = 0;
   let panelHeight = 0;
+  let lockWidth = 0;
+  let lockHeight = 0;
+  let lockSide = 1;
+  let lockPosition = "";
+  let lastLighting = "";
 
   function syncControls(message) {
     panel.dataset.state = attempt.phase;
@@ -71,6 +58,15 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
     return fadeAnimation.finished.catch(() => {});
   }
 
+  async function revealHouse(entering) {
+    inside = entering ? position.id : false;
+    changeInterior(position, entering ? houseRooms.get(position.id) : null);
+    await fadeTo(0, 420);
+    fadeScreen.hidden = true;
+    active = false;
+    focusScene();
+  }
+
   async function enterAfterMovie() {
     if (!playingMovie || finishingMovie) return;
     finishingMovie = true;
@@ -78,13 +74,9 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
     panel.hidden = true;
     movie.hidden = true;
     movie.pause();
-    inside = true;
-    changeInterior(true, position.x, true);
-    await fadeTo(0, 420);
-    fadeScreen.hidden = true;
-    playingMovie = finishingMovie = enterOnUnlock = active = false;
+    await revealHouse(true);
+    playingMovie = finishingMovie = enterOnUnlock = false;
     attempt = null;
-    focusScene();
   }
 
   async function openMovie() {
@@ -121,21 +113,23 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
   });
 
   function close(withSound = true) {
-    if (!active || playingMovie || enterOnUnlock) return;
+    if (!active || !attempt || playingMovie || enterOnUnlock) return;
     active = false;
     panel.hidden = true;
     attempt = null;
-    if (withSound) play("back");
+    if (withSound) play("back", position);
     focusScene();
   }
 
   function interact() {
-    if (active || !inReach || (!unlocked && !hooks.hasPick()) || !beginInteraction(position.x)) return false;
-    if (unlocked) {
-      inside = !inside;
-      changeInterior(inside, position.x);
-      play("open");
-      focusScene();
+    const isUnlocked = unlocked.has(position.id);
+    if (active || !inReach || (!isUnlocked && !hooks.hasPick()) || !beginInteraction(position.x)) return false;
+    if (isUnlocked) {
+      active = true;
+      prompt.hidden = true;
+      fadeScreen.hidden = false;
+      play("open", position);
+      fadeTo(1, 235).then(() => revealHouse(!inside));
       return true;
     }
     active = true;
@@ -153,38 +147,39 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
     panel.hidden = false;
     syncControls("Fechadura. Acerte três pinos. Espaço para acionar a gazua, Esc para sair.");
     art.draw(attempt, 0, motionPreference.matches);
-    play("open");
+    play("open", position);
     focusScene();
     panel.focus({ preventScroll: true });
     return true;
   }
 
   function strike() {
-    if (!active || paused || unlocked) return;
+    if (!attempt || paused || unlocked.has(position.id)) return;
     const result = attempt.strike();
     if (result === "opened") {
-      unlocked = enterOnUnlock = true;
-      hooks.onUnlock();
-      play("confirm");
+      unlocked.add(position.id);
+      enterOnUnlock = true;
+      hooks.onUnlock(position.id);
+      play("confirm", position);
       syncControls("Fechadura aberta.");
     } else if (result === "set") {
-      play("select");
+      play("select", position);
       syncControls(`${attempt.pins} de 3 pinos liberados.`);
     } else if (result === "broken") {
       hooks.breakPick();
-      play("back");
+      play("back", position);
       syncControls(hooks.hasPick() ? "Gazua quebrada. Preparando outra." : "Gazua quebrada. Acabaram as gazuas.");
     } else if (result === "jammed") {
-      play("back");
+      play("back", position);
       syncControls(`Gazua emperrada. ${attempt.misses} de 3 erros.`);
     }
   }
 
   // Outro jogador destrancou a porta: vale para todos. Quem está arrombando recebe o aviso e o painel fecha.
-  function setUnlocked() {
-    if (unlocked) return;
-    unlocked = true;
-    if (!active) return;
+  function setUnlocked(id) {
+    if (unlocked.has(id)) return;
+    unlocked.add(id);
+    if (!attempt || position.id !== id) return;
     attempt.open();
     syncControls("Um aliado destrancou a porta.");
   }
@@ -201,34 +196,69 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
   cancel.addEventListener("click", () => close());
 
   function placePanel(x, y, cssScale) {
-    if (panelWidth === innerWidth && panelHeight === innerHeight) return;
-    panelWidth = innerWidth;
-    panelHeight = innerHeight;
+    if (panelWidth !== innerWidth || panelHeight !== innerHeight) {
+      panelWidth = innerWidth;
+      panelHeight = innerHeight;
+      lockWidth = panel.offsetWidth;
+      lockHeight = panel.offsetHeight;
+      lockSide = 1;
+    }
     const gap = Math.max(22, 34 * cssScale);
     const right = panelWidth - x - gap - 8;
     const leftRoom = x - gap - 8;
-    const width = panel.offsetWidth;
-    let side = (panelWidth - width) / 2;
-    if (right >= width) side = x + gap;
-    else if (leftRoom >= width) side = x - gap - width;
-    const left = Math.min(panelWidth - width - 7, Math.max(7, side));
-    const top = Math.max(7, Math.min(panelHeight - panel.offsetHeight - 7, y + 15 * cssScale));
-    panel.style.transform = `translate(${left}px,${top}px)`;
+    if (lockSide > 0 && right < lockWidth && leftRoom >= lockWidth) lockSide = -1;
+    if (lockSide < 0 && leftRoom < lockWidth && right >= lockWidth) lockSide = 1;
+    const side = right < lockWidth && leftRoom < lockWidth ? (panelWidth - lockWidth) / 2
+      : lockSide > 0 ? x + gap : x - gap - lockWidth;
+    const left = Math.round(Math.min(panelWidth - lockWidth - 7, Math.max(7, side)));
+    const top = Math.round(Math.max(7, Math.min(panelHeight - lockHeight - 7, y + 15 * cssScale)));
+    const transform = `translate(${left}px,${top}px)`;
+    if (transform === lockPosition) return;
+    panel.style.transform = lockPosition = transform;
   }
 
-  function update(frame, player, cssScale, menuOpen) {
-    if (!unlocked && Math.abs(player.x - position.x) < 650) art.preload();
-    inReach = Math.abs(player.y - (frame.cameraY + frame.groundTop)) <= 27
-      && Math.abs(player.x - position.x) <= (inside ? 78 : unlocked ? 70 : 49);
+  function update(frame, player, cssScale, menuOpen, lights = [], ambient = .4) {
+    if (!active) {
+      if (inside) {
+        const room = houseRooms.get(inside);
+        inReach = player.grounded && player.surface === room.bottom.id && Math.abs(player.x - position.x) <= 78;
+      } else {
+        let nearest = Infinity;
+        inReach = false;
+        for (const door of houseDoors) {
+          const distance = Math.abs(player.x - door.x);
+          const isUnlocked = unlocked.has(door.id);
+          if (!isUnlocked && distance < 650) art.preload();
+          if (!player.grounded || player.surface !== door.surface || Math.abs(player.y - door.floorY) > 26
+            || distance > (isUnlocked ? 70 : 49) || distance >= nearest) continue;
+          position = door;
+          nearest = distance;
+          inReach = true;
+        }
+      }
+    }
     prompt.hidden = active || !inReach;
-    const available = unlocked || hooks.hasPick();
+    const isUnlocked = unlocked.has(position.id);
+    const available = isUnlocked || hooks.hasPick();
     prompt.disabled = !available;
-    const label = inside ? "Sair" : unlocked ? "Entrar" : available ? "Arrombar" : "Sem gazua";
+    const label = inside ? "Sair" : isUnlocked ? "Entrar" : available ? "Arrombar" : "Sem gazua";
     if (promptText.textContent !== label) promptText.textContent = label;
     const x = (position.x - frame.cameraX) * cssScale;
-    const y = (inside ? frame.groundTop - 168 : position.y - frame.cameraY) * cssScale;
+    const room = houseRooms.get(inside);
+    const y = ((room ? room.y(room.entry[1]) : position.y) - frame.cameraY) * cssScale;
     if (!prompt.hidden) prompt.style.transform = `translate(${x}px,${y - 22}px) translate(-50%,-100%)`;
-    if (!active || playingMovie) return;
+    if (!attempt || playingMovie) return;
+    const screenX = position.x - frame.cameraX, screenY = position.y - frame.cameraY + position.height * .57;
+    const left = sampleExposure(screenX - 36, screenY, lights, ambient);
+    const right = sampleExposure(screenX + 36, screenY, lights, ambient);
+    const illumination = ((left + right) / 2).toFixed(2);
+    const highlight = Math.round(42 + (right - left) * 145);
+    const exposure = `${illumination}/${highlight}`;
+    if (exposure !== lastLighting) {
+      panel.style.setProperty("--lock-exposure", illumination);
+      panel.style.setProperty("--lock-reflection-x", `${highlight}%`);
+      lastLighting = exposure;
+    }
     paused = menuOpen;
     if (!paused) pickingTime += frame.delta;
     const stage = paused ? null : attempt.update(frame.delta);
@@ -247,18 +277,22 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
     placePanel(x, y, cssScale);
   }
 
-  function drawHighlight(ctx, frame, player) {
-    if (inside) return;
-    const { x, y, width, height } = position;
-    const nearby = Math.abs(player.x - x) <= 49;
+  function highlight(door, ctx, frame, player) {
+    const { x, y, width, height } = door;
+    const isUnlocked = unlocked.has(door.id);
+    const nearby = player.surface === door.surface && Math.abs(player.x - x) <= 49;
     const left = x - frame.cameraX - width / 2;
     if (left + width < 0 || left > frame.width) return;
     const top = y - frame.cameraY;
     const arch = new Path2D();
-    arch.moveTo(left, top + height);
-    arch.lineTo(left, top + width / 2);
-    arch.arc(left + width / 2, top + width / 2, width / 2, Math.PI, 0);
-    arch.lineTo(left + width, top + height);
+    if (door.square) {
+      arch.rect(left, top, width, height);
+    } else {
+      arch.moveTo(left, top + height);
+      arch.lineTo(left, top + width / 2);
+      arch.arc(left + width / 2, top + width / 2, width / 2, Math.PI, 0);
+      arch.lineTo(left + width, top + height);
+    }
     const shimmer = frame.reduceMotion ? .6 : .55 + .45 * Math.sin(frame.time * 3.5);
     ctx.save();
     ctx.shadowColor = "#ffac55";
@@ -267,7 +301,7 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
     ctx.lineWidth = nearby ? 1.65 : 1.1;
     ctx.stroke(arch);
     ctx.restore();
-    if (unlocked) {
+    if (isUnlocked) {
       const opening = ctx.createLinearGradient(left, 0, left + width, 0);
       opening.addColorStop(0, "#080609ca");
       opening.addColorStop(1, "#08060905");
@@ -281,7 +315,7 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
     ctx.translate(left + width * .72, top + height * .62);
     ctx.rotate(Math.PI / 4);
     ctx.fillRect(-1.8, -1.8, 3.6, 3.6);
-    if (active && !unlocked && !playingMovie) {
+    if (attempt && door === position && !isUnlocked && !playingMovie) {
       const jam = attempt.phase === "jammed" || attempt.phase === "broken";
       ctx.rotate(attempt.angle * toRadians * .45 - Math.PI / 2);
       ctx.fillStyle = jam ? "#ff7350" : "#ebc99b";
@@ -290,75 +324,19 @@ export function createLevelDoor(part, play, focusScene, changeInterior, beginInt
     ctx.restore();
   }
 
-  function drawInterior(ctx, frame) {
-    const { width, height, groundTop, cameraX, time } = frame;
-    const doorX = position.x - cameraX;
-    ctx.fillStyle = "#0d0b10";
-    ctx.fillRect(0, 0, width, height);
-    ctx.save();
-    ctx.translate(-cameraX, groundTop);
-    stonePattern ??= ctx.createPattern(stone, "repeat");
-    ctx.fillStyle = stonePattern;
-    ctx.globalAlpha = .59;
-    ctx.fillRect(cameraX, -groundTop, width, groundTop - 3);
-    ctx.globalAlpha = 1;
-    const lamp = frame.reduceMotion ? .93 : .93 + .05 * Math.sin(time * 12) + .02 * Math.sin(time * 25);
-    const wallShade = ctx.createRadialGradient(position.x + 85, -157, 15, position.x + 58, -100, 440);
-    wallShade.addColorStop(0, `rgba(172,101,49,${.29 * lamp})`);
-    wallShade.addColorStop(.46, "#19141760");
-    wallShade.addColorStop(1, "#06050af0");
-    ctx.fillStyle = wallShade;
-    ctx.fillRect(cameraX, -groundTop, width, groundTop);
-    ctx.globalAlpha = .75;
-    ctx.drawImage(masonry, position.x - 94, -178, 202, 178);
-    ctx.globalAlpha = 1;
-    const floor = ctx.createLinearGradient(0, -3, 0, height - groundTop);
-    floor.addColorStop(0, "#2e2827");
-    floor.addColorStop(1, "#09080c");
-    ctx.fillStyle = floor;
-    ctx.fillRect(cameraX, -3, width, height - groundTop + 3);
-    ctx.strokeStyle = "#110f13c4";
-    for (let i = -7; i <= 7; i++) {
-      ctx.beginPath();
-      ctx.moveTo(position.x + i * 48, 0);
-      ctx.lineTo(position.x + i * 127, height - groundTop);
-      ctx.stroke();
-    }
-    ctx.restore();
-    const doorway = new Path2D();
-    doorway.moveTo(doorX - 37, groundTop);
-    doorway.lineTo(doorX - 37, groundTop - 112);
-    doorway.arc(doorX, groundTop - 112, 37, Math.PI, 0);
-    doorway.lineTo(doorX + 37, groundTop);
-    doorway.closePath();
-    const glow = ctx.createLinearGradient(doorX - 37, 0, doorX + 37, 0);
-    glow.addColorStop(0, "#110e16");
-    glow.addColorStop(.8, "#302634");
-    glow.addColorStop(1, "#615055");
-    ctx.fillStyle = glow;
-    ctx.fill(doorway);
-    ctx.strokeStyle = "#594032";
-    ctx.lineWidth = 5;
-    ctx.stroke(doorway);
-    const lightX = doorX + 65;
-    const lightY = groundTop - 135;
-    const bloom = ctx.createRadialGradient(lightX, lightY, 0, lightX, lightY, 114);
-    bloom.addColorStop(0, `rgba(234,157,79,${.28 * lamp})`);
-    bloom.addColorStop(.28, "#c5793a27");
-    bloom.addColorStop(1, "transparent");
-    ctx.fillStyle = bloom;
-    ctx.fillRect(lightX - 114, lightY - 114, 228, 228);
-    return [{ x: lightX, y: lightY, radius: 205, intensity: .75 * lamp, layer: "gameplay" }];
-  }
-
   return {
     get active() { return active; },
-    get pickProgress() { return active && !unlocked ? (pickingTime % 1.85) / 1.85 : null; },
+    get pickProgress() { return attempt && !unlocked.has(position.id) ? lockpickPoseAt(pickingTime) : null; },
     get inside() { return inside; },
     get inReach() { return inReach; },
     get x() { return position.x; },
-    get unlocked() { return unlocked; },
+    get unlocked() { return unlocked.has(position.id); },
+    get room() { return houseRooms.get(inside); },
+    isUnlocked: id => unlocked.has(id),
     setUnlocked,
-    close, interact, moveFocus, strike, update, drawHighlight, drawInterior,
+    close, interact, moveFocus, strike, update,
+    drawHighlight(ctx, frame, player) {
+      if (!inside) for (const door of houseDoors) highlight(door, ctx, frame, player);
+    },
   };
 }

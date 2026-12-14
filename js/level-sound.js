@@ -16,7 +16,7 @@ const settings = window.SCAudioSettings;
 const rain = { audio: document.getElementById("level-rain"), track: rainTrack, channel: "effects", gain: .06 };
 const loops = [
   rain,
-  { audio: document.getElementById("level-music"), track: musicTrack, channel: "music", gain: .0575 },
+  { audio: document.getElementById("level-music"), track: musicTrack, channel: "music", gain: .0675 },
 ];
 for (const { audio, track } of loops) audio.src = track;
 

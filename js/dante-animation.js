@@ -1,5 +1,3 @@
-import sheetOne from "../src/levels/sprite-sheets/armeiro-sprite-sheet-1.png";
-import sheetTwo from "../src/levels/sprite-sheets/armeiro-sprite-sheet-2.png";
 import idleSheet from "../src/levels/sprite-sheets/dante/dante-idle.png";
 import walkSheet from "../src/levels/sprite-sheets/dante/dante-walk.png";
 import runSheet from "../src/levels/sprite-sheets/dante/dante-run.png";
@@ -19,43 +17,32 @@ import { flashlightAimLimits, localAimTilt, shortAimLimits } from "./level-aim.j
 import { movementPace, walkStrideLength } from "./level-motion.js";
 import { danteExtraSheets } from "./dante-extra-frames.js";
 import {
-  danteArmedWalkLegs, danteArmedWalkWaists, danteFlashlightFrames, danteFrameSheets, danteMotionSheets, danteShortAimFrames,
+  danteArmedWalkLegs, danteArmedWalkWaists, danteFlashlightFrames, danteMotionSheets, danteShortAimFrames,
 } from "./dante-sprite-frames.js";
 
-const baseSources = [sheetOne, sheetTwo];
 const motionSources = [idleSheet, walkSheet, runSheet, crouchIdleSheet, crouchWalkSheet, skidSheet, meleeSheet,
   throwSheet, healingSheet, reloadSheet, groundMeleeSheet];
-const optionalSources = [...motionSources, shortGunSheet, walkingLegsSheet, flashlightSheet,
+export const danteAnimationSources = [...motionSources, shortGunSheet, walkingLegsSheet, flashlightSheet,
   ...danteExtraSheets.map(({ source }) => source)];
-export const danteAnimationSources = [...baseSources, ...optionalSources];
-const crouchedSheetTwo = new Set(["kneel", "kneelRecover"]);
-
-const cycles = {
-  idle: ["idleA", "idleB", "idleC", "idleD"],
-  walk: ["walkA", "walkD", "walkB", "walkC"],
-  run: ["runA", "runB", "runC", "runD"],
-  crouch: ["crouchA", "crouchB", "kneel", "kneelRecover"],
-  creep: ["creepA", "creepB", "creepC", "creepD"],
-  aim: ["aimA", "aimB", "aimC", "aimD"],
-  aimWalk: ["aimWalkA", "aimWalkB", "aimWalkC", "aimWalkD"],
-};
-
-// Os tempos acompanham os eventos do jogo. O impacto e a soltura da
-// granada coincidem com os quadros em que a mão atinge a extensão.
-const tracks = {
-  skid: [[0, "skidBrace"], [.23, "skidReach"], [.52, "skidLow"], [.78, "skidRecover"]],
-  fire: [[0, "fireSet"], [.10, "aimD"], [.33, "fireRecover"], [.66, "aimC"]],
-  knife: [[0, "knifeReady"], [.22, "knifeWind"], [.36, "knifeStrike"], [.55, "knifeRecover"], [.83, "knifeReady"]],
-  ready: [[0, "throwReady"], [.18, "knifeReady"], [.45, "throwDraw"], [.78, "throwWind"]],
-  throw: [[0, "throwWind"], [.36, "throwRelease"], [.60, "throwRecover"], [.87, "throwReady"]],
-  heal: [[0, "healReady"], [.17, "reloadA"], [.30, "healRaise"], [.66, "healLower"], [.84, "healReady"]],
-  reload: [[0, "reloadA"], [.22, "reloadB"], [.56, "reloadC"], [.75, "reloadA"], [.91, "healLower"]],
-};
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const phaseOf = value => ((value % 1) + 1) % 1;
 const isMoving = player => Boolean(player.direction && Math.abs(player.speed) > 7);
 const TAU = 2 * Math.PI;
+// Fase inicial, quadro de origem e posição da sola em relação à origem do recorte.
+const stepUpFrames = [[0, 0, 30, -23], [.17, 1, 24, -51], [.34, 2, 17, -37],
+  [.54, 3, 8, -12], [.73, 4, -5, -4]];
+const stepDownFrames = [[0, 0, 14, -3], [.17, 1, 22, -3], [.36, 3, 11, -3],
+  [.57, 4, 16, -3], [.78, 7, 7, -2]];
+
+function registerStepFrames(source, layout, size) {
+  return layout.map(([start, index, x, y]) => {
+    const { frame } = source[index];
+    const scale = size ? size / frame.scale : 1;
+    const pixelScale = frame.scale * scale;
+    return { frame, start, scale, foot: [x * pixelScale, y * pixelScale] };
+  });
+}
 // Nas sequências de oito quadros, a ação do jogo acontece no começo do quinto.
 function progressAtCue({ age, cue, duration }) {
   return age < cue ? .5 * age / cue : .5 + .5 * (age - cue) / (duration - cue);
@@ -89,7 +76,7 @@ const locomotionRates = {
 };
 function crouchScale(name) {
   if (name.startsWith("creep")) return 1.18;
-  return /^(crouch|kneel)/.test(name) ? 1.155 : 1;
+  return name.startsWith("crouch") ? 1.155 : 1;
 }
 
 function isolateSilhouette({ data, width, height }) {
@@ -155,8 +142,34 @@ function softenDarkOutlines({ data, width, height }, highlightGain = 1) {
   }
 }
 
+function clearBlackMatte({ data, width, height }) {
+  const pending = new Int32Array(width * height);
+  let head = 0, length = 0;
+  function visit(pixel) {
+    const index = pixel * 4;
+    if (data[index + 3] === 0 || Math.max(data[index], data[index + 1], data[index + 2]) > 16) return;
+    data[index + 3] = 0;
+    pending[length++] = pixel;
+  }
+  for (let x = 0; x < width; x++) {
+    visit(x);
+    visit((height - 1) * width + x);
+  }
+  for (let y = 1; y < height - 1; y++) {
+    visit(y * width);
+    visit(y * width + width - 1);
+  }
+  while (head < length) {
+    const pixel = pending[head++];
+    if (pixel % width > 0) visit(pixel - 1);
+    if (pixel % width < width - 1) visit(pixel + 1);
+    if (pixel >= width) visit(pixel - width);
+    if (pixel < pending.length - width) visit(pixel + width);
+  }
+}
+
 function compileFrame(sheet, [bounds, anchor, eye, hand, muzzle], scale,
-  { matte, isolated, softenShadows, highlightGain, lift, melee, shoulder } = {}) {
+  { matte, blackMatte, isolated, softenShadows, highlightGain, lift, melee, shoulder } = {}) {
   const [left, top, right, bottom] = bounds;
   const margin = 4;
   const image = document.createElement("canvas");
@@ -166,6 +179,7 @@ function compileFrame(sheet, [bounds, anchor, eye, hand, muzzle], scale,
   context.drawImage(sheet, left - margin, top - margin, image.width, image.height,
     0, 0, image.width, image.height);
   const pixels = context.getImageData(0, 0, image.width, image.height);
+  if (blackMatte) clearBlackMatte(pixels);
   // A folha de idle tem fundo claro parcialmente opaco. O alpha e a
   // luminância separam esse fundo e a sombra do contorno do personagem.
   for (let i = 3; i < pixels.data.length; i += 4) {
@@ -255,7 +269,6 @@ function narrowWalkingLegs(source, beltCenter) {
 }
 
 function compileWalkingLegs(sheet) {
-  if (!sheet) return null;
   return danteArmedWalkLegs.map(([bounds, [beltLeft, beltRight]]) => {
     const beltCenter = (beltLeft + beltRight) / 2;
     const { image: source, left, top } = compileFrame(sheet, [bounds, beltCenter], 1, { isolated: true });
@@ -290,34 +303,6 @@ function shortAimDeformation(frame, [gripX, gripY], rotation, flashlight = false
       const wristX = x - handX, wristY = y - handY;
       return [x + (dx + wristX * cos - wristY * sin - wristX) * weight,
         y + (dy + wristX * sin + wristY * cos - wristY) * weight];
-    },
-  };
-}
-
-function aimDeformation(frame, angle) {
-  const [handX, handY] = frame.hand;
-  const [muzzleX, muzzleY] = frame.muzzle;
-  const pivotX = Math.min(handX, muzzleX) - 24;
-  const pivotY = handY + 4;
-  const high = Math.min(handY, muzzleY) - 10;
-  const low = Math.max(handY, muzzleY) + 13;
-  const right = frame.left + frame.image.width * frame.scale;
-  const bottom = Math.min(frame.top + frame.image.height * frame.scale - 2, low + 39);
-  const shoulder = Math.max(frame.left + 1, pivotX - 12);
-  const forward = Math.min(right - 1, Math.max(shoulder + 1, handX - 7, pivotX + 15));
-  const cos = Math.cos(angle), sin = Math.sin(angle);
-  return {
-    columns: [frame.left, shoulder, forward, right],
-    rows: [frame.top, high, low, bottom],
-    point(x, y) {
-      // A faixa entre a mão e a boca da arma gira inteira. O ombro,
-      // o topo da cabeça e a cintura prendem a deformação ao restante da pose.
-      const horizontal = clamp((x - shoulder) / (forward - shoulder), 0, 1);
-      const vertical = y < high ? clamp((y - frame.top) / (high - frame.top), 0, 1)
-        : y > low ? clamp((bottom - y) / (bottom - low), 0, 1) : 1;
-      const weight = horizontal * vertical;
-      const dx = x - pivotX, dy = y - pivotY;
-      return [x + (dx * cos - dy * sin - dx) * weight, y + (dx * sin + dy * cos - dy) * weight];
     },
   };
 }
@@ -372,19 +357,12 @@ function drawAimingFrame(context, frame, aim) {
 export function createDanteAnimator(sheets) {
   const frames = {};
   const actionStances = {};
-  const availableCycles = { ...cycles };
-  const availableTracks = { ...tracks };
-  const aimSheetIndex = baseSources.length + motionSources.length;
+  const cycles = {};
+  const tracks = {};
+  const aimSheetIndex = motionSources.length;
   const walkingLegs = compileWalkingLegs(sheets[aimSheetIndex + 1]);
-  for (const [index, sheet] of sheets.slice(0, baseSources.length).entries()) {
-    for (const [name, layout] of Object.entries(danteFrameSheets[index])) {
-      const scale = index === 0 ? .84 : crouchedSheetTwo.has(name) ? 1.10 : 1.22;
-      frames[name] = compileFrame(sheet, layout, scale * crouchScale(name));
-    }
-  }
   for (const [index, { cycle, order, tracks: sheetTracks, frames: layouts, waists, matte, isolated, softenShadows }] of danteMotionSheets.entries()) {
-    const sheet = sheets[baseSources.length + index];
-    if (!sheet) continue;
+    const sheet = sheets[index];
     const names = sheetTracks ? Object.values(sheetTracks).flatMap(keys => keys.map(([, frame]) => frame)) : order;
     for (const name of names) {
       const [layout, height, lift, melee] = layouts[name];
@@ -398,33 +376,34 @@ export function createDanteAnimator(sheets) {
       }
     }
     if (sheetTracks) {
-      Object.assign(availableTracks, sheetTracks);
+      Object.assign(tracks, sheetTracks);
     } else {
-      availableCycles[cycle] = order;
+      cycles[cycle] = order;
     }
   }
-  const supportsGroundMelee = Boolean(availableTracks.groundMeleeOneHand && availableTracks.groundMeleeTwoHands);
   const extraPoses = {};
-  for (const [index, { scale, highlightGain, tracks: sheetTracks }] of danteExtraSheets.entries()) {
+  for (const [index, { scale, trackScales, highlightGain, blackMatte, tracks: sheetTracks }] of danteExtraSheets.entries()) {
     const sheet = sheets[aimSheetIndex + 3 + index];
-    if (!sheet) continue;
     for (const [track, boundsList] of Object.entries(sheetTracks)) {
+      const frameScale = trackScales?.[track] ?? scale;
       extraPoses[track] = boundsList.map(bounds => {
         const [left, top, right, bottom] = bounds;
         const center = (left + right) / 2;
         const layout = [bounds, center, [center, top + (bottom - top) * .13]];
-        const frame = compileFrame(sheet, layout, scale, { isolated: true, softenShadows: true, highlightGain });
-        if (!walkingLegs || !track.startsWith("radio")) return { frame };
-        const belt = top + (bottom - top) * .47;
+        const frame = compileFrame(sheet, layout, frameScale, { blackMatte, isolated: true, softenShadows: true, highlightGain });
+        if (!track.startsWith("radio")) return { frame };
+        const belt = 346;
         return { frame, ...registerWalkingTorso(frame, layout, [[center - 7, belt], [[left, belt + 9], [right + 1, belt + 7]]]) };
       });
     }
   }
-  const idleCycle = availableCycles.idle;
+  extraPoses.stepUp = registerStepFrames(extraPoses.stairs, stepUpFrames, .565);
+  extraPoses.stepDown = registerStepFrames(extraPoses.stairsDown, stepDownFrames);
+  extraPoses.stairs = extraPoses.stairs.map(pose => ({ ...pose, scale: .577 / pose.frame.scale }));
+  const idleCycle = cycles.idle;
   const idleEyeY = idleCycle.reduce((sum, name) => sum + frames[name].eye[1], 0) / idleCycle.length;
   const idleHeadY = Math.max(...idleCycle.map(name => frames[name].visibleTop)) + idleBreath;
   function compileAimSheet(sheet, layouts, scale, waists) {
-    if (!sheet) return null;
     return layouts.map(([degrees, layout, shoulder, glove, waist, headTop]) => {
       const tilt = degrees * Math.PI / 180;
       const [bounds, anchor] = layout;
@@ -436,7 +415,6 @@ export function createDanteAnimator(sheets) {
       const [handX, handY] = frame.hand;
       // A referência do cano gira com os pixels do punho.
       frame.handForward = [handX + 3 * Math.cos(tilt), handY + 3 * Math.sin(tilt)];
-      if (!walkingLegs) return { tilt, frame };
       return { tilt, frame, ...registerWalkingTorso(frame, layout, waist ?? waists[degrees]) };
     });
   }
@@ -444,18 +422,10 @@ export function createDanteAnimator(sheets) {
   const flashlightHeadTops = [208, 207, 210, 211, 219, 219, 221, 220, 222, 223, 222, 218];
   const flashlightAim = compileAimSheet(sheets[aimSheetIndex + 2],
     danteFlashlightFrames.map((layout, index) => [...layout, flashlightHeadTops[index]]), .42);
-  const walkingAimWaistY = standingShortAim?.find(({ tilt }) => tilt === 0)?.waist?.[1];
-
-  function shortAimFor(player, weapon = player.survival?.weapon ?? "usp-s") {
-    if (player.crouched || inventoryCatalog[weapon]?.aimClass !== "short" || (isMoving(player) && !walkingLegs)) return null;
-    return standingShortAim;
-  }
-
-  function supportsShortAim(player) {
-    return Boolean(shortAimFor(player));
-  }
+  const walkingAimWaistY = standingShortAim.find(({ tilt }) => tilt === 0).waist[1];
 
   function poseWithLegs(pose, { torso, waist: [waistX, torsoWaistY] }, legs, hipX, strideHeight) {
+    waistX *= pose.scaleX ?? 1;
     const waistY = torsoWaistY * (pose.scaleY ?? 1);
     const cos = Math.cos(pose.angle), sin = Math.sin(pose.angle);
     return { ...pose, frame: torso,
@@ -509,11 +479,11 @@ export function createDanteAnimator(sheets) {
     const aim = shortAimDeformation(frame, grip, rotation, !weapon);
     const pose = { frame, shiftX: -kick * 2.2, shiftY: 0, angle: lean, aim };
     if (weapon) pose.gun = { weapon, slide: slide * 2.4 };
-    else pose.flashlightTilt = heading;
+    else Object.assign(pose, { flashlightTilt: heading, scaleX: 1.045, scaleY: 1.045 });
     if (gait === null) return pose;
     const legWaistY = weapon ? selected.waist[1] : walkingAimWaistY;
     return walkingPose({ ...pose, angle: weapon ? heading - tilt + lean : 0 }, selected, gait, sway,
-      legWaistY, weapon ? undefined : idleHeadY);
+      legWaistY, weapon ? undefined : idleHeadY * 1.045);
   }
 
   function standingActionPose(pose, registration, gait, reduced) {
@@ -535,29 +505,24 @@ export function createDanteAnimator(sheets) {
     const special = player.specialPose;
     const extra = extraPoses[special?.track];
     if (extra) {
-      const registration = extra[Math.min(extra.length - 1, Math.floor(clamp(special.progress, 0, 1) * extra.length))];
-      const pose = { frame: registration.frame, shiftX: 0, shiftY: 0, angle: 0, track: special.track };
+      const progress = clamp(special.progress, 0, 1);
+      const registration = extra[0].start === undefined
+        ? extra[Math.min(extra.length - 1, Math.floor(progress * extra.length))]
+        : extra.findLast(pose => pose.start <= progress);
+      const pose = { frame: registration.frame, shiftX: 0, shiftY: 0, angle: 0, track: special.track,
+        scaleX: registration.scale, scaleY: registration.scale, foot: registration.foot };
       if (!moving || !registration.torso) return pose;
       const gait = phaseOf(player.gait * (backwards ? -1 : 1));
       const sway = reduced ? 0 : Math.sin(gait * TAU);
-      return walkingPose(pose, registration, gait, sway, walkingAimWaistY, idleHeadY);
+      return walkingPose(pose, registration, gait, sway, walkingAimWaistY);
     }
     const preparingGrenade = !player.crouched && player.preparingGrenade;
-    const grenadeReady = availableTracks.grenadeReady && (!moving || walkingLegs);
     const healing = action?.kind === "heal";
     const useAnimation = healing ? inventoryCatalog[action.item.type]?.useAnimation : null;
     const healingTrack = useAnimation === "apply" ? "healApply" : "healEat";
-    const spriteHealing = healing && availableTracks[healingTrack] && (!moving || walkingLegs);
     const firing = !player.crouched && action?.kind === "fire";
     const armed = !skid && !player.crouched && (player.aiming || firing);
     const weapon = player.survival?.weapon ?? "usp-s";
-    const shortAim = armed && shortAimFor(player, weapon);
-    const heading = firing ? action.heading : player.weaponHeading;
-    const targetTilt = armed ? localAimTilt(heading, player.facing) : 0;
-    // As ações em marcha sem quadros correspondentes e a mira quase
-    // vertical continuam usando as articulações do rig anterior.
-    if (!skid && ((preparingGrenade && moving && !grenadeReady) || (healing && moving && !spriteHealing)
-      || (armed && !shortAim && weapon !== "usp-s"))) return null;
 
     let cycle;
     let track;
@@ -566,50 +531,36 @@ export function createDanteAnimator(sheets) {
     let melee;
     if (skid) {
       track = skid.motion === player.facing ? "skid" : "skidBackward";
-      if (!availableTracks[track]) return null;
       progress = skid.age / skid.duration;
     } else if (action?.kind === "knife") {
       melee = action.melee ?? player.survival?.melee ?? "knife";
       const twoHands = inventoryCatalog[melee]?.meleeHands === 2;
-      const style = action.ground && supportsGroundMelee
+      track = action.ground
         ? (twoHands ? "groundMeleeTwoHands" : "groundMeleeOneHand")
         : (twoHands ? "meleeTwoHands" : "meleeOneHand");
-      track = availableTracks[style] ? style : "knife";
       progress = action.age / action.duration;
     } else if (healing) {
-      track = spriteHealing ? healingTrack : "heal";
-      progress = spriteHealing ? progressAtCue(action) : action.age / action.duration;
-      if (action.age < action.cue && (!spriteHealing || (healingTrack === "healEat" && progress >= .125))) {
+      track = healingTrack;
+      progress = progressAtCue(action);
+      if (action.age < action.cue && healingTrack === "healEat" && progress >= .125) {
         item = action.item.type;
       }
     } else if (action?.kind === "reload") {
-      track = availableTracks.reloadShort && inventoryCatalog[weapon]?.aimClass === "short" ? "reloadShort" : "reload";
+      track = "reloadShort";
       progress = action.age / action.duration;
     } else if (action?.kind === "throw") {
-      if (availableTracks.grenadeThrow) {
-        track = "grenadeThrow";
-        progress = progressAtCue(action);
-      } else {
-        track = "throw";
-        progress = action.age / action.duration;
-      }
+      track = "grenadeThrow";
+      progress = progressAtCue(action);
       if (action.age < action.cue) item = action.type;
     } else if (preparingGrenade) {
-      track = grenadeReady ? "grenadeReady" : "ready";
-      progress = (time - player.grenadeRaisedAt) / (grenadeReady ? .36 : .24);
+      track = "grenadeReady";
+      progress = (time - player.grenadeRaisedAt) / .36;
       item = preparingGrenade;
-    } else if (shortAim || (!armed && player.flashlight && flashlightAim && !player.crouched)) {
-      const tilt = localAimTilt(shortAim && !player.aiming ? heading : player.weaponHeading, player.facing);
-      const gait = moving && walkingLegs ? phaseOf(player.gait * (backwards ? -1 : 1)) : null;
-      return selectAim(shortAim || flashlightAim, tilt, action, shortAim ? weapon : null, gait, reduced);
-    } else if (firing) {
-      if (moving) cycle = "aimWalk";
-      else {
-        track = "fire";
-        progress = action.age / action.duration;
-      }
-    } else if (armed) {
-      cycle = moving ? "aimWalk" : "aim";
+    } else if (armed || (player.flashlight && !player.crouched)) {
+      const heading = firing && !player.aiming ? action.heading : player.weaponHeading;
+      const tilt = localAimTilt(heading, player.facing);
+      const gait = moving ? phaseOf(player.gait * (backwards ? -1 : 1)) : null;
+      return selectAim(armed ? standingShortAim : flashlightAim, tilt, action, armed ? weapon : null, gait, reduced);
     } else if (player.crouched) {
       cycle = moving ? "creep" : "crouch";
     } else if (moving) {
@@ -624,13 +575,13 @@ export function createDanteAnimator(sheets) {
     const direction = backwards ? -1 : 1;
     let motionPhase = player.gait * direction;
     if (track) {
-      const keys = availableTracks[track];
+      const keys = tracks[track];
       const index = keys.findLastIndex(([start]) => clamp(progress, 0, 1) >= start);
       const [start, frame] = keys[Math.max(0, index)];
       name = frame;
       step = clamp((progress - start) / ((keys[index + 1]?.[0] ?? 1) - start), 0, 1);
     } else {
-      const sequence = availableCycles[cycle];
+      const sequence = cycles[cycle];
       const frameRate = locomotionRates[cycle];
       if (frameRate) {
         motionPhase = direction * time * frameRate / sequence.length;
@@ -647,25 +598,13 @@ export function createDanteAnimator(sheets) {
     const anticipation = clamp(((backwards ? 1 - step : step) - .38) / .62, 0, 1);
     const transfer = moving && next && !reduced
       ? clamp((next.eye[0] - frame.eye[0]) * .55, -7, 7) * anticipation ** 2 : 0;
-    const runAir = name === "runA" ? -5.2 : name === "runD" ? -2.4 : 0;
     const breath = !moving && !track && !armed && !reduced ? -Math.sin(time * 2.8) * idleBreath : 0;
-    const recoil = firing ? (1 - clamp(action.age / .18, 0, 1)) ** 2 : 0;
-    const throwLean = track === "throw" && progress < .36 ? Math.sin(Math.PI * progress / .36) * 2.6 : 0;
-    const shiftX = transfer + throwLean - recoil * 2.8;
     const shiftY = frame.lift === undefined
-      ? runAir + breath - Number(cycle === "run") * motion * 1.35 : -frame.lift;
+      ? breath - Number(cycle === "run") * motion * 1.35 : -frame.lift;
     const angle = moving && cycle && !reduced
       ? Math.sin(motionPhase * TAU) * (cycle === "run" ? .023 : .014) : 0;
-    let aim = null;
-    if (armed && frame.muzzle && frame.hand) {
-      const horizontal = frame.muzzle[0] - frame.hand[0];
-      const authoredTilt = Math.atan2(frame.muzzle[1] - frame.hand[1] + 4 * frame.scale, horizontal);
-      if (Math.abs(targetTilt) > .99) return null;
-      const adjust = targetTilt - authoredTilt - recoil * .10 - angle;
-      if (Math.abs(adjust) > .022) aim = aimDeformation(frame, clamp(adjust, -.83, .83));
-    }
-    const pose = { frame, shiftX, shiftY, angle, aim, item, melee, track, progress, scaleX: cycle === "run" ? 1.09 : 1 };
-    if (track === "grenadeReady" || track === "healEat" || track === "healApply" || (track === "reloadShort" && moving && walkingLegs)) {
+    const pose = { frame, shiftX: transfer, shiftY, angle, item, melee, track, progress, scaleX: cycle === "run" ? 1.09 : 1 };
+    if (track === "grenadeReady" || track === "healEat" || track === "healApply" || (track === "reloadShort" && moving)) {
       const gait = moving ? phaseOf(motionPhase) : null;
       return standingActionPose(pose, actionStances[name], gait, reduced);
     }
@@ -701,18 +640,10 @@ export function createDanteAnimator(sheets) {
       frame.width, frame.height * strideHeight);
   }
 
-  return { select, point, draw, drawLegs, supportsShortAim, supportsGroundMelee, supportsFlashlight: Boolean(flashlightAim) };
+  return { select, point, draw, drawLegs };
 }
 
 export async function loadDanteAnimator(loadImage) {
-  const optionalSheets = optionalSources.map(async src => {
-    try {
-      return await loadImage(src);
-    } catch (error) {
-      console.warn("Usando o ciclo anterior do Dante para uma folha indisponível.", error);
-      return null;
-    }
-  });
-  const sheets = await Promise.all([...baseSources.map(async src => loadImage(src)), ...optionalSheets]);
+  const sheets = await Promise.all(danteAnimationSources.map(src => loadImage(src)));
   return createDanteAnimator(sheets);
 }

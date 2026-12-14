@@ -4,15 +4,16 @@ import marcos from "../src/lobby/marcos-face.png";
 import julia from "../src/lobby/julia-face.png";
 import { inventoryCatalog } from "../shared/starting-kit.js";
 import { itemSprite } from "./item-sprites.js";
-import { equippedConsumable } from "./level-survival.js";
+import { defaultMaxHealth, equippedConsumable } from "./level-survival.js";
 
 const portraits = { dante, elisa, marcos, julia };
 
 export function createLevelHud(element) {
   const find = key => element.querySelector(`[data-hud-${key}]`);
   const meters = [...element.querySelectorAll("[data-vital]")].map(node => ({
-    node, key: node.dataset.vital, number: node.querySelector("b"), value: null,
+    node, key: node.dataset.vital, number: node.querySelector("b"), bar: node.querySelector("i"), value: null, raw: null,
   }));
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const slots = Object.fromEntries([...element.querySelectorAll("[data-slot]")].map(node => [node.dataset.slot, node]));
   const portrait = find("portrait");
   const role = find("role");
@@ -24,6 +25,23 @@ export function createLevelHud(element) {
   const reloadState = find("reload-state");
   const ammo = rounds.parentElement;
   let previousAmmo;
+  let previousStaminaDenials = 0;
+
+  function flash(meter, recovering = false) {
+    meter.pulse?.cancel();
+    const rest = { filter: "none", outlineColor: "transparent" };
+    const lit = {
+      filter: recovering ? "brightness(1.35) drop-shadow(0 0 3px #8bc49a70)" : "brightness(1.45)",
+      outlineColor: recovering ? "var(--meter-recovery)" : "var(--meter-flash)",
+    };
+    const reduced = reducedMotion.matches;
+    const frames = reduced
+      ? [{ outlineColor: lit.outlineColor }, { outlineColor: lit.outlineColor, offset: .75 }, rest]
+      : [rest, { ...lit, offset: .18 }, { ...rest, offset: .41 },
+        { ...lit, filter: recovering ? "brightness(1.23) drop-shadow(0 0 2px #8bc49a55)" : "brightness(1.24)",
+          offset: .62 }, rest];
+    meter.pulse = meter.bar.animate(frames, { duration: reduced ? 420 : 500, easing: "ease-out" });
+  }
 
   function setSlot(slot, type, quantity, additional = 0) {
     const node = slots[slot];
@@ -47,16 +65,33 @@ export function createLevelHud(element) {
   }
 
   function update(state, reloading) {
+    const staminaDenials = state.staminaDenials ?? 0;
+    const staminaDenied = staminaDenials > previousStaminaDenials;
+    previousStaminaDenials = staminaDenials;
     for (const meter of meters) {
-      const raw = Math.min(100, Math.max(0, state[meter.key]));
-      const value = meter.key === "infection" ? Math.ceil(raw) : Math.floor(raw);
-      if (value === meter.value) continue;
+      const health = meter.key === "health";
+      const infection = meter.key === "infection";
+      const max = health ? state.maxHealth ?? defaultMaxHealth : 100;
+      const raw = Math.min(max, Math.max(0, state[meter.key]));
+      const rose = meter.raw !== null && raw > meter.raw;
+      const fell = meter.raw !== null && raw < meter.raw;
+      if ((health && rose) || (infection && fell)) flash(meter, true);
+      else if ((meter.key === "stamina" && staminaDenied) || ((health || meter.key === "armor") && fell)
+        || (infection && rose)) flash(meter);
+      const rawChanged = meter.raw !== raw;
+      meter.raw = raw;
+      const value = infection ? Math.round(raw * 10) / 10 : Math.floor(raw);
+      if (value === meter.value && max === meter.max && !(infection && rawChanged)) continue;
       meter.value = value;
-      meter.node.style.setProperty("--fill", `${value}%`);
+      meter.max = max;
+      const percent = (infection ? raw : value) / max * 100;
+      const text = infection ? `${value.toLocaleString("pt-BR")}%` : String(value);
+      meter.node.style.setProperty("--fill", `${percent}%`);
+      meter.node.setAttribute("aria-valuemax", max);
       meter.node.setAttribute("aria-valuenow", value);
-      meter.node.setAttribute("aria-valuetext", `${value}%`);
-      meter.node.dataset.alert = meter.key === "infection" ? value >= 40 : value <= 24;
-      meter.number.textContent = meter.key === "infection" ? `${value}%` : String(value);
+      meter.node.setAttribute("aria-valuetext", health ? `${value} de ${max}` : infection ? text : `${value}%`);
+      meter.node.dataset.alert = infection ? raw >= 40 : percent <= 24;
+      meter.number.textContent = text;
     }
 
     const signature = `${state.weapon}/${state.loaded}/${state.reserve}/${reloading}`;
@@ -94,6 +129,11 @@ export function createLevelHud(element) {
     portrait.src = portraits[id];
     name.textContent = fullName;
     role.textContent = specialty;
+    previousStaminaDenials = state.staminaDenials ?? 0;
+    for (const meter of meters) {
+      meter.pulse?.cancel();
+      meter.raw = null;
+    }
     updateEquipment(state);
     update(state, false);
     element.hidden = false;

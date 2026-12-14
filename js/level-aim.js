@@ -3,7 +3,8 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const wrap = angle => ((angle + Math.PI) % turn + turn) % turn - Math.PI;
 
 export const aimDrawTime = .12;
-export const shotAccuracyRecovery = .8;
+export const shotInterval = .34;
+export const shotAccuracyRecovery = .48;
 export const shortAimLimits = { up: -Math.PI / 2, down: 5 * Math.PI / 12 };
 export const flashlightAimLimits = { up: shortAimLimits.up, down: Math.PI / 4 };
 export const headingDifference = (current, target) => wrap(target - current);

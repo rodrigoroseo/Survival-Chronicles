@@ -25,7 +25,7 @@ export function createLevelCombatFX() {
   function lights(frame) {
     return shots.flatMap(shot => {
       const power = flashPower(shot.age);
-      if (!power || shot.indoors !== Boolean(frame.indoors)) return [];
+      if (!power || shot.indoors !== (frame.indoors || false)) return [];
       const radius = frame.reduceMotion ? 55 : 120;
       const x = shot.x - frame.cameraX, y = shot.y - frame.cameraY;
       if (x < -radius || x > frame.width + radius || y < -radius || y > frame.height + radius) return [];
@@ -35,7 +35,7 @@ export function createLevelCombatFX() {
 
   function draw(ctx, frame) {
     for (const { x, y, dx, dy, travel, flashAngle, age, sparks, indoors } of shots) {
-      if (indoors !== Boolean(frame.indoors)) continue;
+      if (indoors !== (frame.indoors || false)) continue;
       const originX = x - frame.cameraX;
       const originY = y - frame.cameraY;
       const angle = Math.atan2(dy, dx);

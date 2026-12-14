@@ -253,6 +253,7 @@ export function createInventoryCase(inventoryCase, {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "inventory-item";
+    button.dataset.item = item.type;
     button.title = item.quantity > 1 ? `${item.name} ×${item.quantity}` : item.name;
     const image = document.createElement("img");
     image.src = itemSprite(item.type);

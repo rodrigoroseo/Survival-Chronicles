@@ -111,6 +111,7 @@
 .hud-meter {
   --metal: #bdcc98;
   --patina: #60724b;
+  --meter-recovery: #8bc49a;
   --row: 6px;
   display: grid;
   grid-template-columns: 12px 4.18rem minmax(1rem, 1fr) 2.25rem;
@@ -142,6 +143,8 @@
   height: var(--row);
   overflow: hidden;
   border: 1px solid #846c565e;
+  outline: 1px solid transparent;
+  outline-offset: 1px;
   background: repeating-linear-gradient(90deg, #50413939 0 1px, transparent 1px 9px), #100d10;
   box-shadow: inset 0 1px 2px #070507;
 }
@@ -165,10 +168,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-.hud-meter[data-vital="health"] { --row: 9px; }
-.hud-meter[data-vital="stamina"] { --metal: #e7cc97; --patina: #947149; }
-.hud-meter[data-vital="armor"] { --metal: #c1ced1; --patina: #647483; }
-.hud-meter[data-vital="infection"] { --metal: #e3b491; --patina: #854a40; }
+.hud-meter[data-vital="health"] { --row: 9px; --meter-flash: #ea8975; }
+.hud-meter[data-vital="stamina"] { --metal: #e7cc97; --patina: #947149; --meter-flash: #e8bd75; }
+.hud-meter[data-vital="armor"] { --metal: #c1ced1; --patina: #647483; --meter-flash: #c0d6e1; }
+.hud-meter[data-vital="infection"] { --metal: #e3b491; --patina: #854a40; --meter-flash: #be9a69; }
 .hud-meter[data-alert="true"] { --metal: #f19a84; --patina: #93372d; }
 
 .level-hud-loadout {

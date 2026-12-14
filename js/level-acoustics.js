@@ -1,10 +1,10 @@
 // Interior e exterior compartilham o eixo X. Entre os dois, o som percorre
 // a distância da fonte até a porta e da porta até quem escuta.
-export function doorAcoustics(sourceX, listenerX, doorX, reach) {
+export function doorAcoustics(sourceX, listenerX, doorX, reach, listenerDoorX = doorX) {
   if (!Number.isFinite(doorX)) return { closeness: 0, volume: 0, pan: 0, cutoff: 1050 };
-  const distance = Math.abs(sourceX - doorX) + Math.abs(listenerX - doorX);
+  const distance = Math.abs(sourceX - doorX) + Math.abs(doorX - listenerDoorX) + Math.abs(listenerX - listenerDoorX);
   const closeness = Math.max(0, 1 - distance / Math.min(reach, 650));
-  const pan = Math.max(-.85, Math.min(.85, (doorX - listenerX) / 760));
+  const pan = Math.max(-.85, Math.min(.85, (listenerDoorX - listenerX) / 760));
   return { closeness, volume: .42 * closeness ** 1.7, pan, cutoff: 850 + 650 * closeness };
 }
 

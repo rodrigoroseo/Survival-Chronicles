@@ -103,7 +103,7 @@ export function createLevelVision() {
     if (hasActors) viewPaint.putImageData(mask, 0, 0);
   }
 
-  function drawActors(ctx, frame, actors) {
+  function drawActors(ctx, frame, actors, occlude) {
     if (!actors.length) return;
     const { width, height, pixelScale } = frame;
     if (actorLayer.width !== ctx.canvas.width || actorLayer.height !== ctx.canvas.height) {
@@ -114,6 +114,7 @@ export function createLevelVision() {
     actorPaint.clearRect(0, 0, width, height);
     for (const actor of actors) {
       actorPaint.save();
+      if (actor.position) occlude?.(actorPaint, frame, actor.position);
       actor.draw(actorPaint, frame);
       actorPaint.restore();
     }

@@ -897,9 +897,10 @@ function createVoiceEngine() {
         continue;
       }
 
-      const sameSpace = Boolean(remote.inside) === Boolean(levelState.indoors);
+      const sameSpace = (remote.inside || false) === (levelState.indoors || false);
       if (!sameSpace) {
-        const { volume, cutoff, pan } = doorAcoustics(remote.x, levelState.listenerX, levelState.doorX, 650);
+        const { volume, cutoff, pan } = doorAcoustics(remote.x, levelState.listenerX,
+          remote.doorX ?? levelState.doorX, 650, levelState.doorX ?? remote.doorX);
         peer.applyAudio({ masterGain, lobby: 0, prox: volume, cutoff, pan, outdoorWet: 0,
           indoorWet: levelState.indoors ? .21 : 0, radio: 0 });
         continue;

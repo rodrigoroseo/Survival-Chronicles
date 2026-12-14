@@ -2,8 +2,14 @@ import { soften } from "./level-aim.js";
 
 export const movementPace = { run: 388, backpedal: 238, walk: 154, aim: 112, crouch: 70 };
 export const walkStrideLength = 158;
-const skidBrakeDuration = .51;
-const skidDuration = .68;
+const skidBrakeDuration = .65;
+const skidDuration = .77;
+const rollBasePace = 170;
+const rollPaceGain = 145;
+
+export const rollPace = ({ age, duration }) => rollBasePace + rollPaceGain * Math.sin(Math.PI * age / duration);
+// Distância de um rolamento completo em piso livre, pela integral da curva de velocidade.
+export const rollDistance = duration => duration * (rollBasePace + 2 * rollPaceGain / Math.PI);
 
 export function stancePace(player, aiming, crouched, delta) {
   player.aimSlowdown = aiming ? .28 : Math.max(0, player.aimSlowdown - delta);
@@ -31,10 +37,16 @@ export function updateTravel(player, direction, pace, delta) {
 
   const turn = player.turn;
   if (turn) {
+    const previousAge = turn.age;
     turn.age = Math.min(turn.duration, turn.age + delta);
     // O personagem para de deslizar antes dos últimos quadros de recuperação.
-    const remaining = Math.max(0, 1 - turn.age / skidBrakeDuration);
-    player.speed = turn.motion * turn.speed * remaining ** 1.6;
+    const remaining = age => Math.max(0, 1 - age / skidBrakeDuration);
+    const brakeCurve = .72;
+    const mixture = delta > 0
+      ? skidBrakeDuration * (remaining(previousAge) ** (1 + brakeCurve) - remaining(turn.age) ** (1 + brakeCurve))
+        / (delta * (1 + brakeCurve))
+      : remaining(turn.age) ** brakeCurve;
+    player.speed = turn.motion * turn.speed * mixture;
     if (turn.age === turn.duration) player.turn = null;
   } else if (reversing) {
     player.speed = direction * Math.min(speedMagnitude, pace);

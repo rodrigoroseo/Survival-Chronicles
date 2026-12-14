@@ -64,16 +64,17 @@ export function createLevelGame({ canvas, sources, prepare, update, paint, onErr
   });
 }
 
-export function createTravelBody(scene, world, radius, door) {
+export function createTravelBody(scene, world, radius) {
   const physics = scene.physics.world;
   physics.setBounds(0, 0, world.width, world.groundY, true, true, false, false);
-  const insideBounds = new Phaser.Geom.Rectangle(door.x - 235 - radius, 0, 470 + radius * 2, world.groundY);
+  const insideBounds = new Phaser.Geom.Rectangle();
   const body = scene.physics.add.body(0, world.groundY, radius * 2, 1);
   body.setCollideWorldBounds(true).setAllowGravity(false);
 
-  return (player, elapsed, indoors) => {
+  return (player, elapsed, room) => {
     if (elapsed === 0) return { x: player.x, blocked: false };
-    body.setBoundsRectangle(indoors ? insideBounds : physics.bounds);
+    if (room) insideBounds.setTo(room.bottom.left - radius, 0, room.bottom.right - room.bottom.left + radius * 2, world.groundY);
+    body.setBoundsRectangle(room ? insideBounds : physics.bounds);
     body.position.set(player.x - radius, player.y);
     body.setVelocityX(player.speed);
     physics.update(0, elapsed * 1000);

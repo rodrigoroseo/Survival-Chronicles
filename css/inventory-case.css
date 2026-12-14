@@ -132,9 +132,18 @@
   filter: drop-shadow(0 2px 2px #030405e6);
   pointer-events: none;
   transform-origin: center;
-  transform: translate(-50%, -50%) rotate(var(--item-turn, 0deg));
+  transform: translate(-50%, -50%) rotate(calc(var(--item-turn, 0deg) + var(--item-art-angle, 0deg)));
 }
 .inventory-item.is-quarter-turned img { width: 100cqh; height: 100cqw; }
+.inventory-item[data-item=gazua] img {
+  --item-art-angle: -45deg;
+  width: 81cqh;
+  height: 81cqh;
+}
+.inventory-item[data-item=gazua].is-quarter-turned img {
+  width: 81cqw;
+  height: 81cqw;
+}
 .inventory-quantity {
   position: absolute;
   right: .13rem;

@@ -1,7 +1,9 @@
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
-export function planGrenade(origin, cursor, floor, worldWidth) {
-  const landingX = clamp(cursor.x, Math.max(14, origin.x - 500), Math.min(worldWidth - 14, origin.x + 500));
+export function planGrenade(origin, cursor, floor, worldWidth, bounds) {
+  const left = bounds?.left ?? 14;
+  const right = bounds?.right ?? worldWidth - 14;
+  const landingX = clamp(cursor.x, Math.max(left, origin.x - 500), Math.min(right, origin.x + 500));
   const distance = Math.abs(landingX - origin.x);
   const arc = clamp(52 + distance * .13 + (origin.y - cursor.y) * .36, 40, 164);
   return { origin, landingX, floor, arc, duration: .52 + distance * .00105 };
@@ -38,7 +40,7 @@ export function createLevelGrenades() {
 
   function draw(ctx, frame) {
     for (const { type, image, plan, age, indoors } of grenades) {
-      if (indoors !== Boolean(frame.indoors)) continue;
+      if (indoors !== (frame.indoors || false)) continue;
       if (age < plan.duration) {
         const point = grenadePoint(plan, age / plan.duration);
         ctx.save();

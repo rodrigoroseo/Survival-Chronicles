@@ -1,4 +1,3 @@
-import dante from "../assets/sprites/level-1/dante.png";
 import elisa from "../assets/sprites/level-1/elisa.png";
 import marcos from "../assets/sprites/level-1/marcos.png";
 import julia from "../assets/sprites/level-1/julia.png";
@@ -9,13 +8,11 @@ import shovelImage from "../src/inv/sprites/shovel.png";
 import { localAimTilt, worldAimHeading } from "./level-aim.js";
 import { inventoryCatalog, isUsableItem, startingKits } from "../shared/starting-kit.js";
 import { LEVEL_BASE_Y, LEVEL_BLEEDOUT_SECONDS } from "../shared/level-net.js";
-import { elevationScale } from "./level-elevation.js";
+import { elevationScale, stepLandingFoot } from "../shared/level-elevation.js";
 import { itemSprite } from "./item-sprites.js";
 import { danteAnimationSources, loadDanteAnimator } from "./dante-animation.js";
 import { groundMeleeAction } from "./dante-sprite-frames.js";
 export { groundMeleeAction };
-
-const useDanteFrames = new URLSearchParams(window.location.search).get("dante-sprites") !== "classicos";
 
 export const knifeAction = { duration: .64, cue: .235 };
 export const grenadeThrow = { duration: .49, cue: .18 };
@@ -29,11 +26,13 @@ export function meleeActionFor(melee, ground) {
 }
 
 export const characters = [
-  { id: "dante", name: "Dante Ribeiro", role: "Armeiro", image: dante },
+  { id: "dante", name: "Dante Ribeiro", role: "Armeiro" },
   { id: "elisa", name: "Elisa Kazami", role: "Química", image: elisa },
   { id: "marcos", name: "Marcos Almeida", role: "Engenheiro", image: marcos },
   { id: "julia", name: "Julia Vargas", role: "Pesquisadora", image: julia },
 ];
+
+const legacyCharacters = characters.filter(({ image }) => image);
 
 // Each entry uses the original crop's joint coordinates. The atlas also keeps the intact pose
 // for reduced motion. Limbs share a few pixels around each joint to cover the seams as they bend.
@@ -47,6 +46,8 @@ const baseBodyScale = .72;
 const bodyScale = player => baseBodyScale * elevationScale(player.y, LEVEL_BASE_Y);
 const sole = 178;
 const lowLegacyPoses = new Set(["downed", "crawl", "helping", "helped", "dying", "rollForward", "rollBackward", "lockpick"]);
+const stairFooting = new Set(["stairs", "stairsDown", "stepUp", "stepDown"]);
+const stairBlendDuration = .11;
 const tau = 2 * Math.PI;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const meleeArt = {
@@ -65,8 +66,8 @@ const wearableIds = Object.entries(inventoryCatalog).filter(([, item]) =>
 export const playerImageSources = [
   ...Object.values(meleeArt).map(gear => gear.src),
   ...wearableIds.map(itemSprite),
-  ...characters.map(character => character.image),
-  ...(useDanteFrames ? danteAnimationSources : []),
+  ...legacyCharacters.map(({ image }) => image),
+  ...danteAnimationSources,
 ];
 
 function rotate([x, y], [px, py], angle) {
@@ -202,6 +203,23 @@ function ease(time) {
   return t * t * (3 - 2 * t);
 }
 
+function stepContact(player) {
+  const { track, progress } = player.specialPose ?? {};
+  const ascending = track === "stepUp";
+  if (!ascending && track !== "stepDown") return null;
+  const contact = ascending ? .44 : .57;
+  const weight = ease((progress - .10) / (contact - .10)) * (1 - ease((progress - .84) / .16));
+  if (!weight) return null;
+  const point = stepLandingFoot(player, progress, ascending);
+  if (!point) return null;
+  const scale = bodyScale(player);
+  return {
+    x: (point[0] - player.x) * player.facing / scale,
+    y: (point[1] - player.y) / scale,
+    weight,
+  };
+}
+
 function poseArm(joints, rest, [shoulder, elbow, hand], x, y, weight) {
   const original = [joints[elbow], joints[hand]];
   poseLimb(joints, rest, [shoulder, elbow, hand], [x, y], -1);
@@ -268,8 +286,32 @@ function rig(player, time, reduced) {
   const breath = reduced ? 0 : Math.sin(time * 3.1) * 1.05;
 
   let blade = null;
+  const climb = player.specialPose;
+  const ladder = climb?.track === "ladder";
   if (knife) {
     blade = knifePose(joints, rest, knife.age * knifeAction.duration / knife.duration);
+  } else if (ladder || stairFooting.has(climb?.track)) {
+    const short = climb.track === "stepUp" || climb.track === "stepDown";
+    const cycle = reduced ? .2 : climb.progress;
+    const contact = short && stepContact(player);
+    for (const [i, leg] of legs.entries()) {
+      const [x, y] = rest[leg[2]];
+      const offset = i * .5;
+      const lift = short ? Math.sin(Math.PI * cycle) * (i === 0 ? 19 : 5) : 14;
+      const foot = gait(cycle + offset, [x, y], ladder ? 8 : short ? 28 : 43, lift, .58);
+      if (i === 0 && contact) {
+        foot[0] += (center + contact.x - foot[0]) * contact.weight;
+        foot[1] += (sole + contact.y - foot[1]) * contact.weight;
+      }
+      poseLimb(joints, rest, leg, foot);
+    }
+    if (ladder) {
+      for (const [i, arm] of [[4, 5, 6], [7, 8, 9]].entries()) {
+        const [shoulderX, shoulderY] = joints[arm[0]];
+        const reach = Math.sin(cycle * tau + i * Math.PI);
+        poseLimb(joints, rest, arm, [shoulderX + 14, shoulderY - 24 - reach * 12]);
+      }
+    }
   } else if (!reduced && player.grounded && (pose === "walk" || pose === "run")) {
     const run = pose === "run";
     const weight = clamp(Math.abs(stoppingToThrow || player.speed) / (run ? 224 : 92), .16, 1);
@@ -315,12 +357,6 @@ function rig(player, time, reduced) {
 
   let weaponPivot = null;
   if (raised) {
-    // Dante keeps the jacket anchored at the hips and leads the pistol with his shoulder.
-    if (player.character === "dante") {
-      const lean = clamp(aiming, -.9, .9) * .17 - recoil * .045;
-      const pelvis = joints[3];
-      for (const i of [0, 1, 2, 4]) joints[i] = rotate(joints[i], pelvis, lean);
-    }
     const [pivotX, pivotY] = joints[4];
     const kick = recoil * (sidearm ? 4 : 6);
     weaponPivot = [pivotX - Math.cos(aiming) * kick, pivotY - Math.sin(aiming) * kick];
@@ -439,12 +475,8 @@ export async function createLevelPlayer(loadImage) {
   const [melee, wearables, sheets, danteFrames] = await Promise.all([
     Promise.all(Object.entries(meleeArt).map(async ([id, gear]) => [id, { ...gear, image: await loadImage(gear.src) }])),
     Promise.all(wearableIds.map(async id => [id, await loadImage(itemSprite(id))])),
-    Promise.all(characters.map(async ({ id, image }) => [id, await loadImage(image)])),
-    useDanteFrames ? loadDanteAnimator(loadImage)
-      .catch(error => {
-        console.warn("Usando a animação clássica do Dante.", error);
-        return null;
-      }) : null,
+    Promise.all(legacyCharacters.map(async ({ id, image }) => [id, await loadImage(image)])),
+    loadDanteAnimator(loadImage),
   ]);
   const atlases = Object.fromEntries(sheets);
   const equippedMelee = Object.fromEntries(melee);
@@ -455,9 +487,22 @@ export async function createLevelPlayer(loadImage) {
   buffer.width = 370;
   buffer.height = 320;
   const paint = buffer.getContext("2d");
+  const blendBuffer = document.createElement("canvas");
+  blendBuffer.width = buffer.width;
+  blendBuffer.height = buffer.height;
+  const blendPaint = blendBuffer.getContext("2d");
+  const stairBodies = new WeakMap();
 
   function framePose(player, time, reduced) {
-    return player.character === "dante" ? danteFrames?.select(player, time, reduced) : null;
+    if (player.character !== "dante") return null;
+    const pose = danteFrames.select(player, time, reduced);
+    const contact = pose.foot && stepContact(player);
+    if (contact) {
+      // A sola fica no mesmo ponto do piso enquanto os quadros do corpo mudam.
+      pose.shiftX += (contact.x - pose.foot[0]) * contact.weight;
+      pose.shiftY += (contact.y - pose.foot[1]) * contact.weight;
+    }
+    return pose;
   }
 
   function worldPoint(player, [x, y], facing = player.facing) {
@@ -488,8 +533,7 @@ export async function createLevelPlayer(loadImage) {
         const muzzle = worldPoint(player, rotate([gun.x + dx, gun.y + dy], [gun.x, gun.y], gun.tilt));
         return { ...muzzle, heading: worldAimHeading(gun.tilt, player.facing) };
       }
-      const barrel = danteFrames.point(frame, "muzzle");
-      if (barrel) return worldPoint(player, barrel);
+      return worldPoint(player, danteFrames.point(frame, "eye"));
     }
     const { joints, center } = rig(player, time, reduced);
     return worldPoint(player, [joints[16][0] - center, joints[16][1] - sole]);
@@ -515,12 +559,10 @@ export async function createLevelPlayer(loadImage) {
   function grenadeRelease(player, facing) {
     const travel = Math.abs(player.speed) > 8 ? player.speed : 0;
     const action = { ...grenadeThrow, kind: "throw", age: grenadeThrow.cue, raisedFor: .16, travel };
-    const throwing = { ...player, attack: action, facing, crouched: false, preparingGrenade: null, turn: null, bodyTurn: null };
+    const throwing = { ...player, attack: action, facing, crouched: false, preparingGrenade: null, turn: null,
+      bodyTurn: null, specialPose: null };
     const frame = framePose(throwing, 0, false);
-    if (frame) {
-      const grip = danteFrames.point(frame, "hand");
-      if (grip) return worldPoint(player, grip, facing);
-    }
+    if (frame) return worldPoint(player, danteFrames.point(frame, "hand"), facing);
     const { joints, center } = rig(throwing, 0, false);
     return worldPoint(player, [joints[6][0] - center, joints[6][1] - sole - 6], facing);
   }
@@ -537,7 +579,7 @@ export async function createLevelPlayer(loadImage) {
     paint.restore();
   }
 
-  function paintDanteFrame(pose, center, player, floorY) {
+  function paintDanteFrame(pose, center, floorY) {
     danteFrames.drawLegs(paint, pose, center, sole);
     if (pose.gun) {
       const gun = shortGunPose(pose);
@@ -581,10 +623,6 @@ export async function createLevelPlayer(loadImage) {
         danteFrames.draw(paint, pose, center, sole);
         paint.restore();
       }
-    } else if (pose.track === "reload" && progress < .91) {
-      const type = player.survival?.weapon ?? "usp-s";
-      paintReload(paint, { x: x + 1, y: y - 2, angle: .33 - Math.sin(progress * Math.PI) * .55,
-        magazine: progress >= .24 && progress < .62, support: [x - 5, y + 12] }, items[type], type === "usp-s");
     } else if (pose.item) {
       const image = items[pose.item];
       const size = 16 / Math.max(image.width, image.height);
@@ -594,12 +632,50 @@ export async function createLevelPlayer(loadImage) {
     }
   }
 
+  function stairBlend(player, frame, body) {
+    const track = player.specialPose?.track;
+    const onStairs = track === "ladder" || stairFooting.has(track);
+    const onFloor = player.grounded && !track && !player.attack && !player.turn && !player.preparingGrenade;
+    if (frame.reduceMotion || !(onStairs || onFloor)) {
+      stairBodies.delete(player);
+      return null;
+    }
+    const { time, indoors } = frame;
+    const { character, x, y } = player;
+    const last = stairBodies.get(player);
+    let blend = null;
+    if (last?.character === character && last.indoors === indoors
+      && time >= last.time && time - last.time <= .35 && Math.hypot(x - last.x, y - last.y) < 40) {
+      blend = last.blend;
+      if (onStairs !== last.onStairs) blend = { from: last.body, age: 0 };
+      else if (blend) {
+        blend.age += frame.delta;
+        if (blend.age >= stairBlendDuration) blend = null;
+      }
+    }
+    stairBodies.set(player, { character, x, y, time, indoors, onStairs, body, blend });
+    return blend;
+  }
+
+  function paintBody(player, frame, body, center, floor) {
+    paint.save();
+    paint.translate(marginX + center, marginY);
+    paint.scale(body.facing * player.facing, 1);
+    paint.translate(-body.center, 0);
+    if (body.pose) paintDanteFrame(body.pose, body.center, floor);
+    else drawLegacy(player, frame, body.legacy);
+    paint.restore();
+  }
+
   function draw(ctx, player, frame, lights, showTimer = true) {
     const x = player.x - frame.cameraX;
     const y = player.y - frame.cameraY;
     const scale = bodyScale(player);
-    const floorY = player.grounded || player.specialPose?.track === "stairs" ? y : frame.groundTop;
+    const floorY = player.grounded || stairFooting.has(player.specialPose?.track) ? y : frame.groundTop;
     const altitude = Math.max(0, floorY - y);
+    const contact = stepContact(player);
+    const shadowX = x + (contact ? contact.x * player.facing * scale * contact.weight : 0);
+    const shadowY = floorY + (contact ? contact.y * scale * contact.weight : 0);
     if (player.turn?.kind === "skid" && !frame.reduceMotion) paintSkid(ctx, x, floorY, player.turn);
     let warmth = 0;
     let lightSide = 0;
@@ -613,7 +689,7 @@ export async function createLevelPlayer(loadImage) {
       }
     }
     ctx.save();
-    ctx.translate(x - lightSide * player.facing * 10 * warmth, floorY + 1);
+    ctx.translate(shadowX - lightSide * player.facing * 10 * warmth, shadowY + 1);
     ctx.scale(1, .22);
     const spread = 35 + altitude * .09;
     const shadow = ctx.createRadialGradient(0, 0, 3, 0, 0, spread);
@@ -623,16 +699,34 @@ export async function createLevelPlayer(loadImage) {
     ctx.fillRect(-spread, -spread, spread * 2, spread * 2);
     ctx.restore();
 
-    const drawnFrame = framePose(player, frame.time, frame.reduceMotion);
-    const legacy = drawnFrame ? null : rig(player, frame.time, frame.reduceMotion);
+    const pose = framePose(player, frame.time, frame.reduceMotion);
+    const legacy = pose ? null : rig(player, frame.time, frame.reduceMotion);
     const center = legacy?.center ?? 97;
+    const body = { pose, legacy, center, facing: player.facing };
+    const blend = stairBlend(player, frame, body);
+    const floor = sole + (floorY - y) / scale;
     paint.setTransform(1, 0, 0, 1, 0, 0);
     paint.clearRect(0, 0, buffer.width, buffer.height);
-    paint.save();
-    paint.translate(marginX, marginY);
-    if (drawnFrame) paintDanteFrame(drawnFrame, center, player, sole + (floorY - y) / scale);
-    else drawLegacy(player, frame, legacy);
-    paint.restore();
+    if (blend) {
+      paintBody(player, frame, blend.from, center, floor);
+      blendPaint.clearRect(0, 0, buffer.width, buffer.height);
+      blendPaint.drawImage(buffer, 0, 0);
+      paint.clearRect(0, 0, buffer.width, buffer.height);
+    }
+    paintBody(player, frame, body, center, floor);
+    if (blend) {
+      // Pondera as duas poses já compostas, com a mesma origem no chão.
+      const amount = ease(blend.age / stairBlendDuration);
+      paint.save();
+      paint.globalAlpha = amount;
+      paint.globalCompositeOperation = "destination-in";
+      paint.fillStyle = "#000";
+      paint.fillRect(0, 0, buffer.width, buffer.height);
+      paint.globalAlpha = 1 - amount;
+      paint.globalCompositeOperation = "lighter";
+      paint.drawImage(blendBuffer, 0, 0);
+      paint.restore();
+    }
 
     paint.globalCompositeOperation = "source-atop";
     paint.fillStyle = `rgba(16,24,43,${.22 - .13 * Math.min(1, warmth)})`;
@@ -706,7 +800,8 @@ export async function createLevelPlayer(loadImage) {
   }
 
   return { draw, drawBleedout, muzzle, eyes, grenadeRelease, flashlightBeam, itemImage: type => items[type],
-    supportsShortAim: player => player.character === "dante" && Boolean(danteFrames?.supportsShortAim(player)),
-    supportsFlashlight: player => player.character === "dante" && Boolean(danteFrames?.supportsFlashlight),
-    supportsGroundMelee: player => player.character === "dante" && Boolean(danteFrames?.supportsGroundMelee) };
+    supportsShortAim: player => player.character === "dante" && !player.crouched
+      && inventoryCatalog[player.survival?.weapon ?? "usp-s"]?.aimClass === "short",
+    supportsFlashlight: player => player.character === "dante",
+    supportsGroundMelee: player => player.character === "dante" };
 }
