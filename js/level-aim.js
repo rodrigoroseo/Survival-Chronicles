@@ -1,3 +1,5 @@
+import { elisaShortAimFrames } from "./elisa-aim-frames.js";
+
 const turn = Math.PI * 2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const wrap = angle => ((angle + Math.PI) % turn + turn) % turn - Math.PI;
@@ -5,11 +7,16 @@ const wrap = angle => ((angle + Math.PI) % turn + turn) % turn - Math.PI;
 export const aimDrawTime = .12;
 export const shotInterval = .34;
 export const shotAccuracyRecovery = .48;
-export const shortAimLimits = { up: -Math.PI / 2, down: 5 * Math.PI / 12 };
-export const flashlightAimLimits = { up: shortAimLimits.up, down: Math.PI / 4 };
+export const shortAimLimits = {
+  up: elisaShortAimFrames[0][0] * Math.PI / 180,
+  down: elisaShortAimFrames.at(-1)[0] * Math.PI / 180,
+};
+export const flashlightAimLimits = { up: -Math.PI / 2, down: Math.PI / 4 };
 export const headingDifference = (current, target) => wrap(target - current);
 export const worldAimHeading = (tilt, facing) => facing > 0 ? tilt : Math.PI - tilt;
 export const localAimTilt = (heading, facing) => Math.atan2(Math.sin(heading), Math.cos(heading) * facing);
+export const weaponAimTilt = (heading, facing) => clamp(localAimTilt(heading, facing), shortAimLimits.up, shortAimLimits.down);
+export const weaponAimHeading = (heading, facing) => worldAimHeading(weaponAimTilt(heading, facing), facing);
 
 export function soften(current, target, response, delta) {
   return current + (target - current) * (1 - Math.exp(-delta * response));

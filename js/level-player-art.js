@@ -1,17 +1,17 @@
-import elisa from "../assets/sprites/level-1/elisa.png";
 import marcos from "../assets/sprites/level-1/marcos.png";
 import julia from "../assets/sprites/level-1/julia.png";
 import poses from "../assets/sprites/level-1/poses.json";
 import knifeImage from "../src/inv/sprites/knife.png";
 import crowbarImage from "../src/inv/sprites/crowbar.png";
 import shovelImage from "../src/inv/sprites/shovel.png";
-import { localAimTilt, worldAimHeading } from "./level-aim.js";
+import { weaponAimTilt, worldAimHeading } from "./level-aim.js";
 import { inventoryCatalog, isUsableItem, startingKits } from "../shared/starting-kit.js";
 import { LEVEL_BASE_Y, LEVEL_BLEEDOUT_SECONDS } from "../shared/level-net.js";
 import { elevationScale, stepLandingFoot } from "../shared/level-elevation.js";
 import { itemSprite } from "./item-sprites.js";
 import { danteAnimationSources, loadDanteAnimator } from "./dante-animation.js";
 import { groundMeleeAction } from "./dante-sprite-frames.js";
+import { elisaAnimationSources, loadElisaAnimator } from "./elisa-animation.js";
 export { groundMeleeAction };
 
 export const knifeAction = { duration: .64, cue: .235 };
@@ -27,7 +27,7 @@ export function meleeActionFor(melee, ground) {
 
 export const characters = [
   { id: "dante", name: "Dante Ribeiro", role: "Armeiro" },
-  { id: "elisa", name: "Elisa Kazami", role: "Química", image: elisa },
+  { id: "elisa", name: "Elisa Kazami", role: "Química" },
   { id: "marcos", name: "Marcos Almeida", role: "Engenheiro", image: marcos },
   { id: "julia", name: "Julia Vargas", role: "Pesquisadora", image: julia },
 ];
@@ -68,6 +68,7 @@ export const playerImageSources = [
   ...wearableIds.map(itemSprite),
   ...legacyCharacters.map(({ image }) => image),
   ...danteAnimationSources,
+  ...elisaAnimationSources,
 ];
 
 function rotate([x, y], [px, py], angle) {
