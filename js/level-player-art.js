@@ -1,5 +1,4 @@
 import marcos from "../assets/sprites/level-1/marcos.png";
-import julia from "../assets/sprites/level-1/julia.png";
 import poses from "../assets/sprites/level-1/poses.json";
 import knifeImage from "../src/inv/sprites/knife.png";
 import crowbarImage from "../src/inv/sprites/crowbar.png";
@@ -12,6 +11,7 @@ import { itemSprite } from "./item-sprites.js";
 import { danteAnimationSources, loadDanteAnimator } from "./dante-animation.js";
 import { groundMeleeAction } from "./dante-sprite-frames.js";
 import { elisaAnimationSources, loadElisaAnimator } from "./elisa-animation.js";
+import { juliaAnimationSources, loadJuliaAnimator } from "./julia-animation.js";
 export { groundMeleeAction };
 
 export const knifeAction = { duration: .64, cue: .235 };
@@ -29,7 +29,7 @@ export const characters = [
   { id: "dante", name: "Dante Ribeiro", role: "Armeiro" },
   { id: "elisa", name: "Elisa Kazami", role: "Química" },
   { id: "marcos", name: "Marcos Almeida", role: "Engenheiro", image: marcos },
-  { id: "julia", name: "Julia Vargas", role: "Pesquisadora", image: julia },
+  { id: "julia", name: "Julia Vargas", role: "Pesquisadora" },
 ];
 
 const legacyCharacters = characters.filter(({ image }) => image);
@@ -69,6 +69,7 @@ export const playerImageSources = [
   ...legacyCharacters.map(({ image }) => image),
   ...danteAnimationSources,
   ...elisaAnimationSources,
+  ...juliaAnimationSources,
 ];
 
 function rotate([x, y], [px, py], angle) {
