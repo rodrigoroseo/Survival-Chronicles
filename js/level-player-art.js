@@ -47,6 +47,7 @@ const bodyScale = player => baseBodyScale * elevationScale(player.y, LEVEL_BASE_
 const sole = 178;
 const lowLegacyPoses = new Set(["downed", "crawl", "helping", "helped", "dying", "rollForward", "rollBackward", "lockpick"]);
 const stairFooting = new Set(["stairs", "stairsDown", "stepUp", "stepDown"]);
+const risingPoses = new Set(["helping", "helped", "rollForward", "rollBackward"]);
 const stairBlendDuration = .11;
 const tau = 2 * Math.PI;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -284,7 +285,7 @@ function rig(player, time, reduced) {
   const sidearm = player.character !== "marcos";
   const raised = !player.specialPose && !handAction && (pose === "aim" || pose === "fire" || pose === "crouch");
   const heading = player.aiming ? player.weaponHeading : shot?.heading;
-  const aiming = raised && heading !== undefined ? localAimTilt(heading, player.facing) : 0;
+  const aiming = raised && heading !== undefined ? weaponAimTilt(heading, player.facing) : 0;
   const breath = reduced ? 0 : Math.sin(time * 3.1) * 1.05;
 
   let blade = null;
@@ -474,12 +475,15 @@ function paintBleedout(ctx, x, y, seconds, frame) {
 }
 
 export async function createLevelPlayer(loadImage) {
-  const [melee, wearables, sheets, danteFrames] = await Promise.all([
+  const [melee, wearables, sheets, danteFrames, elisaFrames, juliaFrames] = await Promise.all([
     Promise.all(Object.entries(meleeArt).map(async ([id, gear]) => [id, { ...gear, image: await loadImage(gear.src) }])),
     Promise.all(wearableIds.map(async id => [id, await loadImage(itemSprite(id))])),
     Promise.all(legacyCharacters.map(async ({ id, image }) => [id, await loadImage(image)])),
     loadDanteAnimator(loadImage),
+    loadElisaAnimator(loadImage),
+    loadJuliaAnimator(loadImage),
   ]);
+  const animators = { dante: danteFrames, elisa: elisaFrames, julia: juliaFrames };
   const atlases = Object.fromEntries(sheets);
   const equippedMelee = Object.fromEntries(melee);
   const items = Object.fromEntries(wearables);
@@ -493,11 +497,13 @@ export async function createLevelPlayer(loadImage) {
   blendBuffer.width = buffer.width;
   blendBuffer.height = buffer.height;
   const blendPaint = blendBuffer.getContext("2d");
-  const stairBodies = new WeakMap();
+  const previousBodies = new WeakMap();
 
   function framePose(player, time, reduced) {
-    if (player.character !== "dante") return null;
-    const pose = danteFrames.select(player, time, reduced);
+    const animator = animators[player.character];
+    if (!animator) return null;
+    const pose = animator.select(player, time, reduced);
+    pose.animator = animator;
     const contact = pose.foot && stepContact(player);
     if (contact) {
       // A sola fica no mesmo ponto do piso enquanto os quadros do corpo mudam.
@@ -516,8 +522,8 @@ export async function createLevelPlayer(loadImage) {
     const { weapon, slide: slideTravel = 0 } = pose.gun;
     const image = items[weapon];
     const { width, grip, muzzle, slide } = shortGunArt[weapon] ?? shortGunArt.p2000;
-    const [x, y] = danteFrames.point(pose, "hand");
-    const [forwardX, forwardY] = danteFrames.point(pose, "handForward");
+    const [x, y] = pose.animator.point(pose, "hand");
+    const [forwardX, forwardY] = pose.animator.point(pose, "handForward");
     const tilt = Math.atan2(forwardY - y, forwardX - x);
     return { image, x, y, tilt, scale: width / image.width,
       gripX: grip[0] * image.width, gripY: grip[1] * image.height,
@@ -535,7 +541,7 @@ export async function createLevelPlayer(loadImage) {
         const muzzle = worldPoint(player, rotate([gun.x + dx, gun.y + dy], [gun.x, gun.y], gun.tilt));
         return { ...muzzle, heading: worldAimHeading(gun.tilt, player.facing) };
       }
-      return worldPoint(player, danteFrames.point(frame, "eye"));
+      return worldPoint(player, frame.animator.point(frame, "eye"));
     }
     const { joints, center } = rig(player, time, reduced);
     return worldPoint(player, [joints[16][0] - center, joints[16][1] - sole]);
@@ -543,7 +549,7 @@ export async function createLevelPlayer(loadImage) {
 
   function eyes(player, time, reduced) {
     const frame = framePose(player, time, reduced);
-    if (frame) return worldPoint(player, danteFrames.point(frame, "eye"));
+    if (frame) return worldPoint(player, frame.animator.point(frame, "eye"));
     const { joints, center } = rig(player, time, reduced);
     const [crownX, crownY] = joints[0];
     const [neckX, neckY] = joints[1];
@@ -554,7 +560,7 @@ export async function createLevelPlayer(loadImage) {
     if (!player.flashlight) return null;
     const pose = framePose(player, time, reduced);
     if (pose?.flashlightTilt === undefined) return null;
-    const lens = worldPoint(player, danteFrames.point(pose, "muzzle"));
+    const lens = worldPoint(player, pose.animator.point(pose, "muzzle"));
     return { ...lens, heading: worldAimHeading(pose.flashlightTilt, player.facing) };
   }
 
@@ -564,7 +570,7 @@ export async function createLevelPlayer(loadImage) {
     const throwing = { ...player, attack: action, facing, crouched: false, preparingGrenade: null, turn: null,
       bodyTurn: null, specialPose: null };
     const frame = framePose(throwing, 0, false);
-    if (frame) return worldPoint(player, danteFrames.point(frame, "hand"), facing);
+    if (frame) return worldPoint(player, frame.animator.point(frame, "hand"), facing);
     const { joints, center } = rig(throwing, 0, false);
     return worldPoint(player, [joints[6][0] - center, joints[6][1] - sole - 6], facing);
   }
@@ -581,18 +587,19 @@ export async function createLevelPlayer(loadImage) {
     paint.restore();
   }
 
-  function paintDanteFrame(pose, center, floorY) {
-    danteFrames.drawLegs(paint, pose, center, sole);
+  function paintSpriteFrame(pose, center, floorY) {
+    const animator = pose.animator;
+    animator.drawLegs(paint, pose, center, sole);
     if (pose.gun) {
       const gun = shortGunPose(pose);
       // A mão cobre o cabo. O cano e o ferrolho ficam visíveis acima dos dedos.
       paintShortGun(gun, center, gun.slideY, gun.image.height);
-      danteFrames.draw(paint, pose, center, sole);
+      animator.draw(paint, pose, center, sole);
       paintShortGun(gun, center, 0, gun.slideY, gun.slideTravel);
       return;
     }
-    danteFrames.draw(paint, pose, center, sole);
-    const grip = danteFrames.point(pose, "hand");
+    animator.draw(paint, pose, center, sole);
+    const grip = animator.point(pose, "hand");
     if (!grip) return;
     const [x, y] = [center + grip[0], sole + grip[1]];
     const progress = Math.min(1, Math.max(0, pose.progress ?? 0));
@@ -600,7 +607,7 @@ export async function createLevelPlayer(loadImage) {
       const gear = equippedMelee[pose.melee] ?? equippedMelee.knife;
       const twoHands = inventoryCatalog[pose.melee]?.meleeHands === 2;
       const blade = { grip: [x, y], angle: pose.frame.meleeAngle ?? (progress < .36 ? -1.1 : (progress - .36) * 2.6),
-        scale: gear.scale * (twoHands && pose.frame.meleeAngle !== undefined ? 1.4 : 1) };
+        scale: gear.scale * pose.meleeGearScale * (twoHands && pose.frame.meleeAngle !== undefined ? 1.4 : 1) };
       paint.save();
       if (pose.track === "groundMeleeOneHand") {
         // O piso encobre a parte da lâmina que passa do plano de colisão.
@@ -612,7 +619,7 @@ export async function createLevelPlayer(loadImage) {
       paint.restore();
       if (pose.frame.meleeAngle !== undefined) {
         // As luvas cobrem a empunhadura enquanto a lâmina ou a haste passa por fora.
-        const support = danteFrames.point(pose, "supportGrip");
+        const support = animator.point(pose, "supportGrip");
         paint.save();
         paint.beginPath();
         paint.arc(x, y, 4, 0, tau);
@@ -622,9 +629,22 @@ export async function createLevelPlayer(loadImage) {
           paint.arc(sx, sy, 4, 0, tau);
         }
         paint.clip();
-        danteFrames.draw(paint, pose, center, sole);
+        animator.draw(paint, pose, center, sole);
         paint.restore();
       }
+    } else if (pose.reload) {
+      const angle = pose.frame.reloadAngle ?? .40;
+      const image = items[pose.reload];
+      const { width, grip } = shortGunArt[pose.reload];
+      const gun = { image, x: x - center, y: y - sole, tilt: angle, scale: width / image.width,
+        gripX: grip[0] * image.width, gripY: grip[1] * image.height };
+      paintShortGun(gun, center, 0, image.height);
+      paint.save();
+      paint.beginPath();
+      paint.arc(x, y, 4, 0, tau);
+      paint.clip();
+      animator.draw(paint, pose, center, sole);
+      paint.restore();
     } else if (pose.item) {
       const image = items[pose.item];
       const size = 16 / Math.max(image.width, image.height);
@@ -634,28 +654,35 @@ export async function createLevelPlayer(loadImage) {
     }
   }
 
-  function stairBlend(player, frame, body) {
+  function poseBlend(player, frame, body) {
     const track = player.specialPose?.track;
     const onStairs = track === "ladder" || stairFooting.has(track);
     const onFloor = player.grounded && !track && !player.attack && !player.turn && !player.preparingGrenade;
-    if (frame.reduceMotion || !(onStairs || onFloor)) {
-      stairBodies.delete(player);
+    const blendGait = player.character === "elisa" || player.character === "julia";
+    const rising = blendGait && risingPoses.has(track);
+    if (frame.reduceMotion || !(onStairs || onFloor || rising)) {
+      previousBodies.delete(player);
       return null;
     }
     const { time, indoors } = frame;
     const { character, x, y } = player;
-    const last = stairBodies.get(player);
+    const last = previousBodies.get(player);
     let blend = null;
     if (last?.character === character && last.indoors === indoors
       && time >= last.time && time - last.time <= .35 && Math.hypot(x - last.x, y - last.y) < 40) {
       blend = last.blend;
-      if (onStairs !== last.onStairs) blend = { from: last.body, age: 0 };
+      const stairChange = onStairs !== last.onStairs;
+      const gaitChange = blendGait && last.body.pose?.cycle && body.pose?.cycle
+        && last.body.pose.cycle !== body.pose.cycle;
+      const standsUp = last.rising && onFloor;
+      const duration = stairChange ? stairBlendDuration : standsUp ? .14 : gaitChange ? .09 : 0;
+      if (duration) blend = { from: last.body, age: 0, duration };
       else if (blend) {
         blend.age += frame.delta;
-        if (blend.age >= stairBlendDuration) blend = null;
+        if (blend.age >= blend.duration) blend = null;
       }
     }
-    stairBodies.set(player, { character, x, y, time, indoors, onStairs, body, blend });
+    previousBodies.set(player, { character, x, y, time, indoors, onStairs, rising, body, blend });
     return blend;
   }
 
@@ -664,7 +691,7 @@ export async function createLevelPlayer(loadImage) {
     paint.translate(marginX + center, marginY);
     paint.scale(body.facing * player.facing, 1);
     paint.translate(-body.center, 0);
-    if (body.pose) paintDanteFrame(body.pose, body.center, floor);
+    if (body.pose) paintSpriteFrame(body.pose, body.center, floor);
     else drawLegacy(player, frame, body.legacy);
     paint.restore();
   }
@@ -705,7 +732,7 @@ export async function createLevelPlayer(loadImage) {
     const legacy = pose ? null : rig(player, frame.time, frame.reduceMotion);
     const center = legacy?.center ?? 97;
     const body = { pose, legacy, center, facing: player.facing };
-    const blend = stairBlend(player, frame, body);
+    const blend = poseBlend(player, frame, body);
     const floor = sole + (floorY - y) / scale;
     paint.setTransform(1, 0, 0, 1, 0, 0);
     paint.clearRect(0, 0, buffer.width, buffer.height);
@@ -718,7 +745,7 @@ export async function createLevelPlayer(loadImage) {
     paintBody(player, frame, body, center, floor);
     if (blend) {
       // Pondera as duas poses já compostas, com a mesma origem no chão.
-      const amount = ease(blend.age / stairBlendDuration);
+      const amount = ease(blend.age / blend.duration);
       paint.save();
       paint.globalAlpha = amount;
       paint.globalCompositeOperation = "destination-in";
@@ -802,8 +829,8 @@ export async function createLevelPlayer(loadImage) {
   }
 
   return { draw, drawBleedout, muzzle, eyes, grenadeRelease, flashlightBeam, itemImage: type => items[type],
-    supportsShortAim: player => player.character === "dante" && !player.crouched
+    supportsShortAim: player => Boolean(animators[player.character]) && !player.crouched
       && inventoryCatalog[player.survival?.weapon ?? "usp-s"]?.aimClass === "short",
-    supportsFlashlight: player => player.character === "dante",
-    supportsGroundMelee: player => player.character === "dante" };
+    supportsFlashlight: player => Boolean(animators[player.character]),
+    supportsGroundMelee: player => Boolean(animators[player.character]) };
 }

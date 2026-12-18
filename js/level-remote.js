@@ -4,7 +4,7 @@
 // Eles são desenhados como "atores" da cena, por isso só aparecem dentro do cone de visão local.
 
 import { aimDrawTime, followBody, followHeading, shotInterval, soften, worldAimHeading } from "./level-aim.js";
-import { canAct, movementPace, stancePace, updateTravel, walkStrideLength } from "./level-motion.js";
+import { canAct, gaitStrideLength, movementPace, stancePace, updateTravel } from "./level-motion.js";
 import { grenadeThrow, meleeActionFor, reloadAction } from "./level-player-art.js";
 import { playLevelSound } from "./level-sound.js";
 import { doorAcoustics } from "./level-acoustics.js";
@@ -186,8 +186,7 @@ export function createRemoteCrew({ playerArt, combat, grenades, groundY, listene
     p.flashlight = flashlightRequested && canAct(p);
     p.direction = p.turn?.motion ?? (distance > .001 ? Math.sign(p.speed) : direction);
     p.runBlend = soften(p.runBlend, Number(p.running), 12, delta);
-    const stepLength = p.crouched ? 122 : (p.aiming || p.flashlight) ? 142
-      : walkStrideLength + p.runBlend * (p.direction === p.facing ? 50 : 25);
+    const stepLength = gaitStrideLength(p);
     if (!p.turn && distance > 0) {
       const phase = p.gait + distance / stepLength;
       if (Math.floor(phase * 2) > Math.floor(p.gait * 2)) {

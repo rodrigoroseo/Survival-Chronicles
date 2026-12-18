@@ -16,8 +16,8 @@ import { createLevelCombatFX } from "./level-combat-fx.js";
 import { createLevelVitalsEffects } from "./level-vitals-effects.js";
 import { playLevelSound, updateLevelBreathing, updateLevelRain } from "./level-sound.js";
 import { aimDrawTime, aimSpread, flashlightAimLimits, followBody, followHeading, headingDifference, isGroundMeleeAngle, shortAimLimits,
-  shotAccuracyRecovery, shotDirection, shotInterval, shotTravel, soften, worldAimHeading } from "./level-aim.js";
-import { canAct, movementPace, rollPace, stancePace, updateTravel, walkStrideLength } from "./level-motion.js";
+  shotAccuracyRecovery, shotDirection, shotInterval, shotTravel, soften, weaponAimHeading, worldAimHeading } from "./level-aim.js";
+import { canAct, gaitStrideLength, movementPace, rollPace, stancePace, updateTravel } from "./level-motion.js";
 import { createLevelVision, sampleExposure, visionCone } from "./level-vision.js";
 import { createLevelHud } from "./level-hud.js";
 import { equipmentSlot, inventoryCatalog, isUsableItem } from "../shared/starting-kit.js";
@@ -468,7 +468,7 @@ function updateAim({ x, y }, time, delta) {
   const shortAim = flashlight || artwork.playerArt.supportsShortAim(player);
   const distance = Math.max(shortAim ? 6 : 37, (x - origin.x) * player.targetFacing);
   const limits = flashlight ? flashlightAimLimits : shortAimLimits;
-  const tilt = clamp(Math.atan2(y - origin.y, distance), shortAim ? limits.up : -.88, shortAim ? limits.down : .78);
+  const tilt = clamp(Math.atan2(y - origin.y, distance), limits.up, limits.down);
   const heading = worldAimHeading(tilt, player.targetFacing);
   player.weaponHeading = followHeading(player.weaponHeading, heading, delta - settleTime);
 }
@@ -480,7 +480,7 @@ function drawReticle(time) {
   const bounds = canvas.getBoundingClientRect();
   const target = pointerInWorld(bounds);
   const muzzle = artwork.playerArt.muzzle(player, time, motionPreference.matches);
-  const heading = muzzle.heading ?? player.weaponHeading;
+  const heading = weaponAimHeading(muzzle.heading ?? player.weaponHeading, player.facing);
   const floor = interiorFloor(player) ? player.y : world.groundY;
   const distance = Math.min(shotTravel(muzzle.y, heading, floor), Math.max(16, Math.hypot(target.x - muzzle.x, target.y - muzzle.y)));
   const aimX = muzzle.x + Math.cos(heading) * distance;
@@ -789,8 +789,7 @@ function movePlayer(elapsed, attackPressed = false) {
     player.movePenalty = soften(player.movePenalty, penalty, penalty > player.movePenalty ? 17 : 12, walkElapsed);
   }
   player.runBlend = soften(player.runBlend, Number(player.running), 12, elapsed);
-  const stepLength = player.crouched ? 122 : (player.aiming || player.flashlight) ? 142
-    : walkStrideLength + player.runBlend * (player.direction === player.facing ? 50 : 25);
+  const stepLength = gaitStrideLength(player);
   if (!player.turn && !restricted && player.grounded && distance > 0) {
     const phase = player.gait + distance / stepLength;
     if (Math.floor(phase * 2) > Math.floor(player.gait * 2)) {
@@ -947,7 +946,7 @@ function attack() {
   }
   if (player.crouched || player.aimAge < aimDrawTime || player.survival.loaded === 0) return;
   const muzzle = artwork.playerArt.muzzle(player, net.seconds(performance.now()), motionPreference.matches);
-  const heading = muzzle.heading ?? player.weaponHeading;
+  const heading = weaponAimHeading(muzzle.heading ?? player.weaponHeading, player.facing);
   player.survival.loaded--;
   player.attack = { kind: "fire", age: 0, duration: shotInterval, heading };
   const shot = shotDirection(heading, aimSpread(player.movePenalty, player.shotRecovery));

@@ -2,6 +2,18 @@ import { soften } from "./level-aim.js";
 
 export const movementPace = { run: 388, backpedal: 238, walk: 154, aim: 112, crouch: 70 };
 export const walkStrideLength = 158;
+const defaultStride = { walk: walkStrideLength, crouch: 122, aim: 142, run: 50 };
+const characterStrides = {
+  elisa: { walk: 104, crouch: 81, aim: 108, run: 84 },
+  julia: { walk: 112, crouch: 86, aim: 115, run: 84 },
+};
+
+export function gaitStrideLength(player) {
+  const stride = characterStrides[player.character] ?? defaultStride;
+  if (player.crouched) return stride.crouch;
+  if (player.aiming || player.flashlight) return stride.aim;
+  return stride.walk + player.runBlend * (player.direction === player.facing ? stride.run : 25);
+}
 const skidBrakeDuration = .65;
 const skidDuration = .77;
 const rollBasePace = 170;
